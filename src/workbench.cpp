@@ -3505,17 +3505,22 @@ View BuiltinTerminalPanel(WorkbenchActions actions) {
   const auto terminal = actions.terminal;
   const auto workspace = actions.workspace;
   const auto& colors = UseTheme().colors;
+  const float size = UseApplication().SupportsMultipleWindows() ? 30.0F : 44.0F;
+  const Frame action_frame{.width = size, .height = size};
   return Column{
-      Row{Text(l10n::terminal, TextRole::Label).With(Grow()),
-          Button(l10n::settings).OnClick([actions] { actions.ShowSettings("terminal-options"); })
-              .With(Semantics{.identifier = "terminal-open-settings"}),
+      Row{Text(l10n::terminal, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow()),
+          IconButton(app::images::settings, l10n::settings)
+              .OnClick([actions] { actions.ShowSettings("terminal-options"); })
+              .With(action_frame, Tooltip(l10n::settings), Enabled(actions.CanExecute(FolioCommand::Settings)),
+                    Semantics{.identifier = "terminal-open-settings"}),
           IconButton(app::images::close, l10n::close).OnClick([actions, terminal, workspace] {
             workspace->bottom_panel = std::string{};
             terminal->visible = false;
             terminal->focused = false;
             actions.folio->Persist(*workspace);
-          }).With(Semantics{.identifier = "hide-terminal"})}
-          .With(Padding(EdgeInsets::Symmetric(8.0F, 2.0F)), CrossAlign(CrossAxisAlignment::Center)),
+          }).With(action_frame, Tooltip(l10n::close), Semantics{.identifier = "hide-terminal"})}
+          .With(Padding(EdgeInsets::Symmetric(6.0F, 2.0F)), Spacing(2.0F),
+                CrossAlign(CrossAxisAlignment::Center)),
       Divider(),
       ProvideEnvironment(actions.folio->settings->Get().terminal,
           ProvideEnvironment(freeide::plugins::ToolFocusContext{[terminal, workspace](bool focused) {

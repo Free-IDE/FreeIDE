@@ -379,9 +379,11 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
   }, editor, id, background, syntax);
   editor_options.language_configuration = language.Get();
   if (const auto& provider = highlighter.Get()) editor_options.decoration_providers.push_back(provider);
+  const float tool_size = UseApplication().SupportsMultipleWindows() ? 30.0F : 44.0F;
   const auto tool = [&](const ImageResource& icon, StringVariant label, bool enabled, auto execute) {
     return IconButton(icon, label).OnClick(std::move(execute)).With(
-        Enabled(options.available && !options.read_only && enabled), Tooltip(label), Frame{.min_height = 40.0F});
+        Enabled(options.available && !options.read_only && enabled), Tooltip(label),
+        Frame{.width = tool_size, .height = tool_size});
   };
   const auto position = cursor.Get();
   std::vector<StatusBarEntry> status_items{
@@ -403,8 +405,8 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
       tool(app::images::undo, l10n::undo, editor.CanUndo(), [editor] { editor.Undo(); }),
       tool(app::images::redo, l10n::redo, editor.CanRedo(), [editor] { editor.Redo(); }),
       Spacer().With(Grow()),
-
-    }.With(Background(theme.colors.surface), CrossAlign(CrossAxisAlignment::Center)),
+    }.With(Padding(EdgeInsets::Symmetric(4.0F, 2.0F)), Spacing(2.0F),
+           Background(theme.colors.surface), CrossAlign(CrossAxisAlignment::Center)),
     Divider(),
     find_bar,
     ce::CodeEditor(editor, std::move(editor_options))
