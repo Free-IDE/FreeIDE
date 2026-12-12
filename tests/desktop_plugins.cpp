@@ -182,6 +182,9 @@ struct Fixture {
   ce::Document first_document{"alpha"};
   ce::Document second_document{"bravo"};
   State<bool> editors{false};
+  std::shared_ptr<folio::EditorStatusSource> left = std::make_shared<folio::EditorStatusSource>();
+  std::shared_ptr<folio::EditorStatusSource> right = std::make_shared<folio::EditorStatusSource>();
+  State<bool> right_active{false};
   State<bool> settings{false};
   State<bool> bottom{false};
   TaskScope tasks;
@@ -199,6 +202,7 @@ View EditorPane(Fixture* state, bool second) {
       .language = "text", .filename = second ? "second.txt" : "first.txt",
       .find = UseState(folio::FindPanelState{}), .focus = UseViewHandle(),
       .active = true, .available = true, .read_only = false, .changed = [](std::string) {},
+      .status_source = second ? state->right : state->left,
   });
 }
 
@@ -231,6 +235,7 @@ View NativeFixture() {
       state->settings.Get() ? folio::PluginSettingsContent(state->plugins, settings_id) : View{},
       state->bottom.Get() && state->plugins->package_work.Get() == folio::FilePlugins::PackageWork::Idle
           ? NativeBottom(state).With(Frame{.height = 96.0F}) : View{},
+      folio::WindowStatusBar(state->right_active.Get() ? state->right : state->left),
   }.With(CrossAlign(CrossAxisAlignment::Stretch));
 }
 
@@ -319,9 +324,9 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
     const auto parent = ui.Find(UiSelector::Key(pane));
     const auto bounds = parent.One().bounds;
     const auto editor = parent.Find(UiSelector::Key("source-editor")).One().bounds;
-    const auto status = parent.Find(UiSelector::Key("editor-status-bar")).One().bounds;
-    const auto language = parent.Find(UiSelector::Key("status-freeide.language")).One().bounds;
-    const auto position = parent.Find(UiSelector::Key("status-freeide.position")).One().bounds;
+    const auto status = ui.Find(UiSelector::Key("editor-status-bar")).One().bounds;
+    const auto language = ui.Find(UiSelector::Key("status-freeide.language")).One().bounds;
+    const auto position = ui.Find(UiSelector::Key("status-freeide.position")).One().bounds;
     Check(language.height > 0 && position.height > 0 &&
           language.y >= status.y && position.y >= status.y &&
           language.y + language.height <= status.y + status.height + 0.5F &&
@@ -329,9 +334,9 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
           "Built-in language and line/column status remain visible before plugin installation");
     Check(bounds.height > 0 && bounds.y + bounds.height <= 640.5F && status.height >= 25.0F &&
           status.y >= editor.y + editor.height - 0.5F &&
-          status.y + status.height <= bounds.y + bounds.height + 0.5F &&
-          status.y + status.height >= bounds.y + bounds.height - 0.5F,
-          "Bottom status bar keeps its minimum height inside the Grow pane and viewport");
+          status.y >= bounds.y + bounds.height - 0.5F && status.width >= 999.5F &&
+          std::abs(status.y + status.height - 640.0F) <= 0.5F,
+          "One full-width footer stays below both editors at the window edge");
   }
   Check(!ui.Find(UiSelector::Key("status-freeide.test.native-editor:mode")).Exists(),
         "Empty catalog mounts contain no plugin status items");
@@ -372,17 +377,17 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
         "Two editor mounts share one activation without creating settings");
   ui.Pump();
   const auto mode_items = ui.Find(UiSelector::Key("status-freeide.test.native-editor:mode"));
-  Check(mode_items.Count() == 2 && ui.Find(UiSelector::Text("FIXTURE NORMAL")).Count() == 2,
-        "Installing into already-open editors publishes both Normal mode status items");
+  Check(mode_items.Count() == 1 && ui.Find(UiSelector::Text("FIXTURE NORMAL")).Count() == 1,
+        "Only the active editor contributes a mode to the window footer");
   const auto initial_attaches = Count(Events(profile), "attach\n");
   for (int i = 0; i < 4; ++i) ui.Pump(16ms);
   Check(initial_attaches == 2 && Count(Events(profile), "attach\n") == initial_attaches,
         "Mount state recomposition does not repeatedly attach plugin instances");
-  ui.Find(UiSelector::Key("first-pane")).Find(UiSelector::Key("status-freeide.test.native-editor:mode")).Tap();
+  mode_items.Tap();
   ui.Pump();
   Check(InputEnabled(state.first) && Count(Events(profile), "status-mode-activate\n") == 1,
         "A registered status action invokes the native plugin: input="+std::to_string(InputEnabled(state.first))+" events="+Events(profile));
-  ui.Find(UiSelector::Key("first-pane")).Find(UiSelector::Key("status-freeide.test.native-editor:mode")).Tap();
+  mode_items.Tap();
   ui.Pump();
   Check(!InputEnabled(state.first), "Registered status mode returns to Normal");
   FocusEditor(ui, "first-pane");
@@ -401,17 +406,24 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
   ui.Pump();
   Check(InputEnabled(state.first) && !InputEnabled(state.second) && Text(state.first) == initial &&
         ui.Find(UiSelector::Text("FIXTURE INSERT")).Count() == 1 &&
-        ui.Find(UiSelector::Text("FIXTURE NORMAL")).Count() == 1,
-        "Insert entry updates status without inserting i or changing the second editor's Normal mode");
+        !ui.Find(UiSelector::Text("FIXTURE NORMAL")).Exists(),
+        "Only the first editor's Insert status is visible");
+  state.right_active = true;
+  ui.Pump();
+  Check(mode_items.Count() == 1 && ui.Find(UiSelector::Text("FIXTURE NORMAL")).Exists(),
+        "Switching panes replaces the footer with the second editor's status");
+  state.right_active = false;
+  ui.Pump();
   Check(SendText(ui, TextInputCommandKind::CommitText, "X") == TextInputResultCode::Ok &&
         Text(state.first) == "aXlpha", "Insert typing reaches the native text client exactly once");
   ui.PressKey(Key::Escape);
-  Check(!InputEnabled(state.first) && ui.Find(UiSelector::Text("FIXTURE NORMAL")).Count() == 2 &&
+  Check(!InputEnabled(state.first) && ui.Find(UiSelector::Text("FIXTURE NORMAL")).Count() == 1 &&
         !ui.Find(UiSelector::Text("FIXTURE INSERT")).Exists(),
         "Escape restores Normal mode status and native text admission");
   Check(SendText(ui, TextInputCommandKind::CommitText, "blocked") != TextInputResultCode::Ok,
         "Native text admission closes again after Escape");
 
+  state.right_active = true;
   FocusEditor(ui, "second-pane");
   ui.PressKey(Key::I);
   Check(InputEnabled(state.second) && !InputEnabled(state.first), "Second editor owns independent modal state");
@@ -426,7 +438,7 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
   Check(Count(Events(profile), "detach-inert\n") == initial_attaches &&
         Count(Events(profile), "editor-destroy\n") == initial_attaches &&
         Text(state.first) == "aXlpha" && Text(state.second) == "Ybravo" &&
-        ui.Find(UiSelector::Text("FIXTURE NORMAL")).Count() == 2,
+        ui.Find(UiSelector::Text("FIXTURE NORMAL")).Count() == 1,
         "Catalog replacement detaches old sessions exactly once and preserves editor documents");
 
   state.settings = true;
@@ -445,6 +457,9 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
   state.bottom = true;
   Wait(ui, [&] { return ui.Find(UiSelector::Key("fixture-bottom-body")).Exists(); },
        "Mount a real native bottom SidePanel view");
+  const auto footer = ui.Find(UiSelector::Key("editor-status-bar")).One().bounds;
+  const auto bottom = ui.Find(UiSelector::Key("fixture-bottom-body")).One().bounds;
+  Check(footer.y >= bottom.y + bottom.height - 0.5F, "The tool panel stays above the window footer");
   Check(Count(Events(profile), "bottom-create\n") == 1, "Opening the bottom panel creates one native instance");
   const auto attached = Count(Events(profile), "attach\n");
   ui.Find(UiSelector::Text("Disable fixture")).Tap();

@@ -263,6 +263,13 @@ class SourceHighlighter final : public ce::DecorationProvider {
 } // namespace
 
 [[huxerui::composable]]
+View WindowStatusBar(std::shared_ptr<EditorStatusSource> source) {
+  const auto read = source ? source->reader.Get() : nullptr;
+  return EditorStatusBar(read ? (*read)() : std::vector<StatusBarEntry>{})
+      .With(Frame{.min_height = 26.0F});
+}
+
+[[huxerui::composable]]
 View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) {
   const auto find_focus = UseViewHandle();
   const auto query = UseState(TextEditingValue{});
@@ -385,21 +392,33 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
         Enabled(options.available && !options.read_only && enabled), Tooltip(label),
         Frame{.width = tool_size, .height = tool_size});
   };
-  const auto position = cursor.Get();
-  std::vector<StatusBarEntry> status_items{
-      {.id="freeide.language", .text=id, .tooltip="File format / language", .right=true},
-      {.id="freeide.position", .text=std::to_string(position.line+1)+":"+std::to_string(position.column+1),
-       .tooltip="Line : column", .right=true},
-  };
+  const auto source = options.status_source;
+  Lifecycle([=] {
+    auto read = std::make_shared<EditorStatusSource::Read>([=] {
+      const auto position = cursor.Get();
+      std::vector<StatusBarEntry> items{
+          {.id = "freeide.language", .text = id, .tooltip = "File format / language", .right = true},
+          {.id = "freeide.position", .text = std::to_string(position.line + 1) + ":" + std::to_string(position.column + 1),
+           .tooltip = "Line : column", .right = true},
+      };
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
-  if (const auto instance=mount.Get()) for (const auto& item:instance->StatusItems()) {
-    status_items.push_back({item.id,item.text,item.tooltip,item.icon,
-        item.side==freeide::plugins::StatusBarSide::Right,item.priority,item.enabled,item.activate});
-    for (const auto& action : item.actions) {
-      status_items.back().actions.push_back({action.id, action.text, action.enabled, action.checked, action.activate});
-    }
-  }
+      if (const auto instance = mount.Get()) {
+        for (const auto& item : instance->StatusItems()) {
+          items.push_back({item.id, item.text, item.tooltip, item.icon,
+              item.side == freeide::plugins::StatusBarSide::Right, item.priority, item.enabled, item.activate});
+          for (const auto& action : item.actions) {
+            items.back().actions.push_back({action.id, action.text, action.enabled, action.checked, action.activate});
+          }
+        }
+      }
 #endif
+      return items;
+    });
+    if (source) source->reader = read;
+    return [source, read] {
+      if (source && source->reader.Get() == read) source->reader = nullptr;
+    };
+  }, source, id);
   return Column {
     Row {
       tool(app::images::undo, l10n::undo, editor.CanUndo(), [editor] { editor.Undo(); }),
@@ -435,7 +454,6 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
         .With(options.focus, Grow(), Enabled(options.available),
               Semantics{.role = SemanticRole::TextField, .label = l10n::document_editor,
                         .value = options.document.GetText(), .identifier = "article-editor"}).Key("source-editor"),
-    EditorStatusBar(std::move(status_items)).With(Frame{.min_height = 26.0F}),
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.background));
 }
 

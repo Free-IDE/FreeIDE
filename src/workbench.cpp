@@ -175,6 +175,7 @@ struct DocumentTab {
   State<bool> saving{false};
   State<FindPanelState> find{FindPanelState{}};
   State<std::string> status{std::string{}};
+  std::shared_ptr<EditorStatusSource> status_source = std::make_shared<EditorStatusSource>();
   State<std::optional<WorkspaceTabRecord>> unresolved{std::nullopt};
   std::vector<std::string> source_relative;
   DocumentTab(DocumentId id, std::string name, std::string text, std::shared_ptr<const SavedDocument> original)
@@ -2647,6 +2648,7 @@ View CodeDocumentPage(WorkbenchActions actions, Tab tab, bool active) {
       .available = available,
       .read_only = tab->IsReadOnly(),
       .changed = [tab](std::string text) { tab->text = std::move(text); },
+      .status_source = tab->status_source,
   }).With(Grow());
 }
 
@@ -4223,10 +4225,13 @@ View Workbench(State<WorkbenchKeyHandler> dispatch) {
   const auto file_icon = UseVectorImage(app::images::file_text);
   const auto folder_icon = UseVectorImage(app::images::folder);
   const auto viewport = UseViewportClass();
+  const auto current = workspace->Selected();
+  auto footer = WindowStatusBar(current && !current->unresolved.Get() ? current->status_source : nullptr);
   if (desktop) {
     return Column {
       WorkbenchBar(actions, true),
       WorkbenchPanes(actions, true, viewport),
+      std::move(footer),
     }.With(CrossAlign(CrossAxisAlignment::Stretch), SafeAreaPadding(), Background(theme.colors.background),
         PaintDropFeedback{workspace->drop_feedback.Get(), theme.colors.primary, theme.colors.surface,
                           theme.colors.on_surface_variant, file_icon, folder_icon},
@@ -4247,12 +4252,13 @@ View Workbench(State<WorkbenchKeyHandler> dispatch) {
         });
   }
   if (!modal_sidebar && viewport != ViewportClass::Compact) {
-    return Column{WorkbenchBar(actions, false), WorkbenchPanes(actions, false, viewport)}
+    return Column{WorkbenchBar(actions, false), WorkbenchPanes(actions, false, viewport), std::move(footer)}
         .With(SafeAreaPadding(), CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.background));
   }
   const auto content = Column {
     WorkbenchBar(actions, false),
     WorkbenchPanes(actions, false, viewport),
+    std::move(footer),
   }.With(CrossAlign(CrossAxisAlignment::Stretch)).Key("workspace-content");
   auto layout = modal_sidebar || sidebar_open.Get()
       ? DrawerLayout(content, StartDrawer(Sidebar(actions, false)).Open(sidebar_open)
