@@ -41,7 +41,6 @@ View StatusItemView(StatusBarEntry item, std::shared_ptr<SettingsStore> settings
       .With(FontSize(11.0F), Foreground(item.enabled ? theme.colors.on_surface : theme.colors.on_surface_variant)));
   return Row{std::move(content)}.With(Spacing(4.0F), Padding(EdgeInsets::Symmetric(7.0F, 3.0F)),
       CrossAlign(CrossAxisAlignment::Center), anchor, Focusable{}, theme.interactions.indication,
-      CornerRadius(theme.shapes.small),
       Semantics{.role=SemanticRole::Button,.label=item.text,.identifier="status-"+item.id},
       Tooltip(item.tooltip.empty() ? item.text : item.tooltip),
       PointerCursor(item.enabled ? PointerCursorKind::Hand : PointerCursorKind::Default))
@@ -64,7 +63,7 @@ View StatusGroup(std::vector<StatusBarEntry> items, int limit, bool right, std::
   if (visible < items.size()) {
     children.Add(Text("⋯ " + std::to_string(items.size()-visible), TextRole::Label)
       .With(FontSize(11.0F), Padding(EdgeInsets::Symmetric(7.0F,3.0F)),anchor,
-            Focusable{}, UseTheme().interactions.indication, CornerRadius(UseTheme().shapes.small),
+            Focusable{}, UseTheme().interactions.indication,
             Tooltip("More status items"), PointerCursor(PointerCursorKind::Hand),
             Semantics{.role=SemanticRole::Button,.label="More status items"})
       .OnClick([=] {
