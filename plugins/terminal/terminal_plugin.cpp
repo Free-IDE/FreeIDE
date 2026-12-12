@@ -269,21 +269,37 @@ View TerminalContent(std::shared_ptr<TerminalToolModel> model) {
         return [focus] { if (focus.changed) focus.changed(false); };
     });
     const auto tasks = UseApplicationTaskScope();
-    const auto& colors = UseTheme().colors;
+    const auto& theme = UseTheme();
+    const auto& colors = theme.colors;
+    const float tab_height = DesktopShell() ? 30.0F : 44.0F;
+    auto close_style = ButtonStyle::Default();
+    close_style.background = Color::Transparent();
+    close_style.label_style.foreground = colors.on_surface_variant;
+    close_style.padding = EdgeInsets::Symmetric(2.0F, 2.0F);
     const auto tabs = model->tabs.Get();
     Views tab_views;
     const TerminalTab* active = nullptr;
     for (const auto& tab : tabs.entries) {
         const bool selected = tabs.selected == tab.id;
         if (selected) active = &tab;
-        tab_views.Add(Row{
-            Button(tab.title).OnClick([model, id = tab.id] {
-                if (!model->stopping) model->tabs.Update([id](auto& value) { value.selected = id; });
-            }).With(Semantics{.role = SemanticRole::Tab, .selected = selected}),
-            Button(tab.closing ? "Closing…" : "×").OnClick([model, tasks, id = tab.id] { CloseTab(model, tasks, id); })
-                .With(Semantics{.label = "Close " + tab.title}),
-        }.With(CrossAlign(CrossAxisAlignment::Center),
-               Background(selected ? colors.surface_container_highest : colors.surface_container_low)).Key(tab.id));
+        const auto close_label = "Close " + tab.title;
+        tab_views.Add(Column{
+            Row{
+                Row{Text(tab.title, TextRole::Label).LineLimit(1).With(
+                    Foreground(selected ? colors.on_surface : colors.on_surface_variant))}
+                    .OnClick([model, id = tab.id] {
+                        if (!model->stopping) model->tabs.Update([id](auto& value) { value.selected = id; });
+                    }).With(Frame{.height = tab_height}, Padding(EdgeInsets::Symmetric(10.0F, 0.0F)),
+                        CrossAlign(CrossAxisAlignment::Center), Focusable{}, theme.interactions.indication,
+                        PointerCursor(PointerCursorKind::Hand),
+                        Semantics{.role = SemanticRole::Tab, .label = tab.title, .selected = selected}),
+                ProvideEnvironment(close_style, Button(tab.closing ? "…" : "×").OnClick([model, tasks, id = tab.id] { CloseTab(model, tasks, id); })
+                    .With(Frame{.width = tab_height, .height = tab_height},
+                          Enabled(!tab.closing && !tabs.shutting_down), Tooltip(close_label), Semantics{.label = close_label})),
+            }.With(CrossAlign(CrossAxisAlignment::Center)),
+            Row{}.With(Frame{.height = 2.0F}, Background(selected ? colors.primary : Color::Transparent())),
+        }.With(CrossAlign(CrossAxisAlignment::Stretch),
+               Background(selected ? colors.surface_container : Color::Transparent())).Key(tab.id));
     }
     View body = Text(tabs.shutting_down ? "Closing terminals…" : "Select New Terminal to start a session.")
         .With(Padding(12.0F), Grow());
@@ -301,11 +317,12 @@ View TerminalContent(std::shared_ptr<TerminalToolModel> model) {
     }
     return Column{
         Row{
-            Button(DesktopShell() ? "New Terminal" : "New Application commands")
+            ProvideEnvironment(close_style, Button(DesktopShell() ? "New Terminal" : "New Application commands")
                 .OnClick([model, tasks, project, preferences] { NewTerminal(model, tasks, project, preferences); })
-                .With(Semantics{.identifier = "terminal-new"}),
-            ScrollView(Row{std::move(tab_views)}.With(Spacing(4.0F))).ScrollAxis(Axis::Horizontal).With(Grow()),
-        }.With(Spacing(4.0F), Padding(4.0F), CrossAlign(CrossAxisAlignment::Center)),
+                .With(Frame{.height = tab_height}, Enabled(!tabs.shutting_down),
+                      Semantics{.identifier = "terminal-new"})),
+            ScrollView(Row{std::move(tab_views)}.With(Spacing(2.0F))).ScrollAxis(Axis::Horizontal).With(Grow()),
+        }.With(Spacing(4.0F), Padding(EdgeInsets::Symmetric(6.0F, 2.0F)), CrossAlign(CrossAxisAlignment::Center)),
         DesktopShell() ? View{} : View(Text("Application commands only; a local shell is unsupported on this platform.")
             .With(FontSize(11.0F), Padding(4.0F))),
         std::move(body),
