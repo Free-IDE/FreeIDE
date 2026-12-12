@@ -34,15 +34,19 @@ std::vector<MenuEntry> ItemActions(const StatusBarEntry& item) {
 View StatusItemView(StatusBarEntry item, std::shared_ptr<SettingsStore> settings) {
   const auto menu = UseMenu();
   const auto anchor = UseViewHandle();
+  const auto& theme = UseTheme();
   Views content;
   if (item.icon) content.Add(Image(*item.icon).With(Frame{.width=13.0F,.height=13.0F}));
-  content.Add(Text(item.text, TextRole::Label).With(FontSize(11.0F)));
+  content.Add(Text(item.text, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+      .With(FontSize(11.0F), Foreground(item.enabled ? theme.colors.on_surface : theme.colors.on_surface_variant)));
   return Row{std::move(content)}.With(Spacing(4.0F), Padding(EdgeInsets::Symmetric(7.0F, 3.0F)),
-      CrossAlign(CrossAxisAlignment::Center), anchor,
+      CrossAlign(CrossAxisAlignment::Center), anchor, Focusable{}, theme.interactions.indication,
+      CornerRadius(theme.shapes.small),
       Semantics{.role=SemanticRole::Button,.label=item.text,.identifier="status-"+item.id},
       Tooltip(item.tooltip.empty() ? item.text : item.tooltip),
-      PointerCursor(PointerCursorKind::Hand))
+      PointerCursor(item.enabled ? PointerCursorKind::Hand : PointerCursorKind::Default))
     .OnClick([=] {
+      if (!item.enabled) return;
       if (!item.actions.empty()) menu.Show(anchor, ItemActions(item));
       else if (item.enabled && item.activate) item.activate();
       else menu.Show(anchor, ItemOptions(item, settings));
@@ -60,6 +64,7 @@ View StatusGroup(std::vector<StatusBarEntry> items, int limit, bool right, std::
   if (visible < items.size()) {
     children.Add(Text("⋯ " + std::to_string(items.size()-visible), TextRole::Label)
       .With(FontSize(11.0F), Padding(EdgeInsets::Symmetric(7.0F,3.0F)),anchor,
+            Focusable{}, UseTheme().interactions.indication, CornerRadius(UseTheme().shapes.small),
             Tooltip("More status items"), PointerCursor(PointerCursorKind::Hand),
             Semantics{.role=SemanticRole::Button,.label="More status items"})
       .OnClick([=] {
