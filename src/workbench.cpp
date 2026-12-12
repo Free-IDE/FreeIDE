@@ -3304,6 +3304,10 @@ View FilesSidebar(WorkbenchActions actions, bool desktop, float row_height) {
   const auto& theme = UseTheme();
   const auto& colors = theme.colors;
   auto tree_style = UseEnvironment<TreeViewStyle>();
+  if (desktop) {
+    tree_style.indentation = 14.0F;
+    tree_style.indicator_size = 12.0F;
+  }
   tree_style.selected_background = colors.primary_container;
   tree_style.indication = Indication{
       .hover = IndicationLayer{.fill = SidebarRowFill(colors, SidebarRowFeedback::Hover),
@@ -3414,7 +3418,8 @@ View FilesSidebar(WorkbenchActions actions, bool desktop, float row_height) {
         const auto section = std::get<SidebarSection>(item);
         const bool heading = section == SidebarSection::External || section == SidebarSection::Recent;
         return Text(SidebarSectionLabel(section), TextRole::Label)
-            .With(FontSize((heading ? 11.0F : 12.0F) * UiFontScale(theme)), Foreground(colors.on_surface_variant))
+            .With(FontSize((heading ? 12.0F : 11.0F) * UiFontScale(theme)),
+                  Foreground(heading ? colors.on_surface : colors.on_surface_variant))
             .Key("sidebar-section-" + std::to_string(static_cast<int>(section)));
       }, item_info).Children(children).OnExpandedChanged([actions, workspace](const SidebarItem& item, bool expanded) {
         if (const auto* entry = std::get_if<Entry>(&item)) {
@@ -3451,7 +3456,7 @@ View FilesSidebar(WorkbenchActions actions, bool desktop, float row_height) {
 View Sidebar(WorkbenchActions actions, bool desktop) {
   const auto& theme = UseTheme();
   const auto& colors = theme.colors;
-  const float row_height = desktop ? 32.0F * std::max(1.0F, UiFontScale(theme)) : 44.0F;
+  const float row_height = (desktop ? 26.0F : 44.0F) * std::max(1.0F, UiFontScale(theme));
   return Column {
     Row {
       Text(l10n::files, TextRole::Label).With(Grow()),
