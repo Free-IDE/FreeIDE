@@ -47,7 +47,7 @@ void NotificationFlow(Size viewport, const std::shared_ptr<PlatformResources>& r
   const auto bounds = ui.Find(UiSelector::Key(Key(first))).One().bounds;
   Check(bounds.x >= 11.0F && bounds.width <= 360.1F && bounds.x + bounds.width <= viewport.width - 11.0F,
         "Balloon stays inside the right margin on desktop and compact screens");
-  Check(std::abs(bounds.y + bounds.height - (viewport.height - 12.0F)) < 1.0F,
+  Check(std::abs(bounds.y + bounds.height - (viewport.height - 38.0F)) < 1.0F,
         "Balloon sits at the bottom right");
   ui.Find(UiSelector::Key("underlying")).Tap();
   Check(fixture->clicks == 1 && ui.Find(UiSelector::Key(Key(first))).Exists(),
@@ -83,7 +83,7 @@ void NotificationFlow(Size viewport, const std::shared_ptr<PlatformResources>& r
   fixture->center->Dismiss(middle);
   ui.Pump(15s);
   const auto last = ui.Find(UiSelector::Key(Key(newest))).One().bounds;
-  Check(std::abs(last.y + last.height - (viewport.height - 12.0F)) < 1.0F,
+  Check(std::abs(last.y + last.height - (viewport.height - 38.0F)) < 1.0F,
         "Removing a middle message leaves no bottom gap and persistent messages remain");
 }
 } // namespace

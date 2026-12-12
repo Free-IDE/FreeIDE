@@ -39,5 +39,7 @@ private:
 [[huxerui::composable]]
 huxerui::View NotificationBubbles(std::shared_ptr<NotificationCenter> center);
 void InstallNotificationBubbles(huxerui::WindowContext& context);
+void InstallThemedNotifications(huxerui::WindowContext& context,
+                                std::function<huxerui::View(huxerui::View)> decorate);
 
 } // namespace folio

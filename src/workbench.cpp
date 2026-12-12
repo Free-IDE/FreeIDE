@@ -4015,9 +4015,16 @@ void InstallFolioWithWorkspace(ApplicationContext& context, std::shared_ptr<Work
   context.OnActivation([folio](ApplicationActivation activation) { folio->QueueActivation(activation); });
 }
 
+[[huxerui::composable]]
+View NotificationTheme(View content) {
+  const auto& prefs = UseService<SettingsStore>()->Get();
+  const auto brightness = prefs.theme == system_theme ? UseSystemThemeBrightness() : ThemeBrightness::Light;
+  return Theme(FolioTheme(ResolveTheme(prefs.theme, brightness), prefs.ui_font_percent), View(content));
+}
+
 void InstallWorkbench(WindowContext& context) {
   InstallBrowser(context);
-  InstallNotificationBubbles(context);
+  InstallThemedNotifications(context, NotificationTheme);
   const auto folio = UseService<FolioState>();
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
   context.Provide(std::make_shared<EditorPluginService>(EditorPluginService{folio->file_plugins, {}}));

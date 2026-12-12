@@ -37,25 +37,30 @@ View NotificationBubble(std::shared_ptr<NotificationCenter> center, Entry entry)
   }, id);
 
   const auto tone = entry.message.tone;
+  const bool dark = theme.brightness == ThemeBrightness::Dark;
   const auto color = tone == NotificationTone::Error ? theme.colors.error :
-      tone == NotificationTone::Warning ? Color::Rgb(179, 115, 19) : Color::Rgb(48, 143, 86);
+      tone == NotificationTone::Warning ? (dark ? Color::Rgb(255, 200, 103) : Color::Rgb(144, 85, 6)) : theme.colors.primary;
   const auto symbol = tone == NotificationTone::Success ? "✓" : tone == NotificationTone::Warning ? "!" : "×";
   auto action_style = ButtonStyle::Default();
   action_style.background = Color::Transparent();
   action_style.label_style.foreground = theme.colors.primary;
   action_style.padding = EdgeInsets::Symmetric(8.0F, 5.0F);
-  auto close_style = action_style;
-  close_style.label_style.foreground = theme.colors.on_surface_variant;
+  const float hit = UseApplication().SupportsMultipleWindows() ? 28.0F : 44.0F;
+  auto close_style = UseEnvironment<IconButtonStyle>();
+  close_style.icon_size = 14.0F;
+  close_style.minimum_interactive_size = hit;
+  close_style.state_layer_size = hit - 4.0F;
 
   return Column{
       Row{
           Text(symbol).With(Foreground(color), Frame{.width = 18.0F}, Semantics{.hidden = true}),
           Text(entry.message.title, TextRole::Label).LineLimit(2).Overflow(TextOverflow::Ellipsis)
               .With(Grow(), Foreground(theme.colors.on_surface)),
-          ProvideEnvironment(close_style, Button("×").OnClick([center, id] { center->Dismiss(id); })
-              .With(Semantics{.label = l10n::notification_close})
+          ProvideEnvironment(close_style, IconButton(app::images::close, l10n::notification_close)
+              .OnClick([center, id] { center->Dismiss(id); })
+              .With(Frame{.width = hit, .height = hit}, Tooltip(l10n::notification_close))
               .Key("notification-close-" + std::to_string(id))),
-      }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Start)),
+      }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
       entry.message.text.empty() ? View{} :
           View(Text(entry.message.text).LineLimit(3).Overflow(TextOverflow::Ellipsis)
               .With(Foreground(theme.colors.on_surface_variant))),
@@ -65,8 +70,7 @@ View NotificationBubble(std::shared_ptr<NotificationCenter> center, Entry entry)
               .Key("notification-details-" + std::to_string(id)))}) : View{},
   }.With(Padding(12.0F), Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch),
          Background(theme.colors.surface_container_high), Border{theme.colors.outline, 0.5F},
-         CornerRadius(theme.shapes.small),
-         Shadow{.color = Color::Rgb(0, 0, 0, 0.18F), .offset = {0, 2}, .blur_radius = 8.0F})
+         Shadow{.color = Color::Rgb(0, 0, 0, dark ? 0.32F : 0.12F), .offset = {0, 2}, .blur_radius = 8.0F})
       .Key("notification-" + std::to_string(id));
 }
 } // namespace
@@ -108,15 +112,24 @@ View NotificationBubbles(std::shared_ptr<NotificationCenter> center) {
       Row{Spacer().With(Grow()), Column{std::move(cards)}
           .With(Frame{.width = 360.0F, .max_width = 360.0F}, Spacing(8.0F),
                 CrossAlign(CrossAxisAlignment::Stretch))},
-  }.With(Padding(12.0F), CrossAlign(CrossAxisAlignment::Stretch)).Key("notification-bubbles");
+  }.With(SafeAreaPadding(), Padding(EdgeInsets{.top = 12.0F, .right = 12.0F, .bottom = 38.0F, .left = 12.0F}),
+         CrossAlign(CrossAxisAlignment::Stretch)).Key("notification-bubbles");
 }
 
 void InstallNotificationBubbles(WindowContext& context) {
+  InstallThemedNotifications(context, {});
+}
+
+void InstallThemedNotifications(WindowContext& context, std::function<View(View)> decorate) {
   auto center = std::make_shared<NotificationCenter>();
   context.Provide(center);
   context.Layers().Attach({.level = LayerLevel::Notification, .pointer_policy = LayerPointerPolicy::Content,
       .trap_focus = false, .cancel_policy = LayerCancelPolicy::PassThrough},
-      [center] { return NotificationBubbles(center); });
+      [center, decorate = std::move(decorate)] {
+        return Scope([center, decorate] {
+          return decorate ? decorate(NotificationBubbles(center)) : NotificationBubbles(center);
+        });
+      });
 }
 
 } // namespace folio
