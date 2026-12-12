@@ -2808,7 +2808,7 @@ View FileTab(WorkbenchActions actions, Tab tab, bool selected, bool active_group
   const bool dirty = tab->Dirty();
   const auto foreground = selected || hovered.Get() ? colors.on_surface : colors.on_surface_variant;
   const auto background = selected ? colors.surface
-      : hovered.Get() ? colors.surface_container_high : colors.surface_container_low;
+      : hovered.Get() ? colors.surface_container_high : colors.surface_container;
   const auto font = Font::FromFamily(theme.typography.family, theme.typography.body_small)
       .WithWeight(selected ? FontWeight::Medium : FontWeight::Regular);
   const auto label = dirty ? StringVariant::Format(l10n::unsaved_document, name) : StringVariant{name};
@@ -2828,11 +2828,12 @@ View FileTab(WorkbenchActions actions, Tab tab, bool selected, bool active_group
   }
   auto select = Row {
     NamedIcon(*actions.folio, name, colors.primary, theme.brightness == ThemeBrightness::Light,
-              14.0F, saved ? IconPath(TabFolderLocation(tab, saved->target).path) : std::string{},
+              16.0F, saved ? IconPath(TabFolderLocation(tab, saved->target).path) : std::string{},
               IconLanguage(name)),
     EllipsizedLabel(name, foreground, {}, font).With(Grow()),
-    parent_label.empty() ? View{} : EllipsizedLabel(std::move(parent_label), colors.on_surface_variant, {}, font)
-        .With(Frame{.width = 48.0F}),
+    parent_label.empty() ? View{} : EllipsizedLabel(std::move(parent_label), colors.on_surface_variant, {},
+        Font::FromFamily(theme.typography.family, 11.0F * UiFontScale(theme)))
+        .With(Frame{.width = 60.0F}),
   }.With(Grow(), Spacing(5.0F), CrossAlign(CrossAxisAlignment::Center), Frame{.height = 32.0F});
   return Column {
     Row{}.With(Frame{.height = 2.0F}, Background(selected
@@ -2859,21 +2860,20 @@ View FileTab(WorkbenchActions actions, Tab tab, bool selected, bool active_group
 
 [[huxerui::composable]]
 View ScrollableFileTabs(std::vector<View> tabs, std::string selected, std::size_t selected_index,
+                        float start, float end,
                         std::shared_ptr<DropLayout> drop_layout, DocumentId group_anchor) {
   const auto& theme = UseTheme();
   const auto scroll = UseScrollController();
   const auto tasks = UseTaskScope();
   const auto count = tabs.size();
-  Lifecycle([tasks, scroll, selected_index] {
-    tasks.Post([scroll, selected_index] {
+  Lifecycle([tasks, scroll, start, end] {
+    tasks.Post([scroll, start, end] {
       if (!scroll.IsConnected()) return;
       const auto metrics = scroll.Metrics();
-      const auto start = selected_index * (file_tab_width + file_tab_gap);
-      const auto end = start + file_tab_width;
       if (start < metrics.offset) scroll.ScrollTo(start);
       else if (end > metrics.offset + metrics.viewport_extent) scroll.ScrollTo(end - metrics.viewport_extent);
     });
-  }, selected, selected_index, count);
+  }, selected, selected_index, count, start, end);
   return ScrollView(Row(std::move(tabs)).With(Spacing(file_tab_gap)))
       .ScrollAxis(Axis::Horizontal).Controller(scroll)
       .With(Frame{.height = 35.0F}, Background(theme.colors.surface_container), ClipChildren(),
@@ -2885,7 +2885,8 @@ View ScrollableFileTabs(std::vector<View> tabs, std::string selected, std::size_
 }
 
 // DockTabBarContext is borrowed. Bind the tabs during the factory call, before composing the scroll view.
-View FileTabBar(WorkbenchActions actions, const DockTabBarContext& group, MenuHandle menu, ThemeSpec theme) {
+View FileTabBar(WorkbenchActions actions, const DockTabBarContext& group, MenuHandle menu, ThemeSpec theme,
+                const std::function<float(const std::string&)>& measure_name) {
   const auto selected = std::string(group.Selected());
   const auto active = actions.workspace->selected.Get();
   const bool active_group = selected == PanelId(active);
@@ -2893,6 +2894,7 @@ View FileTabBar(WorkbenchActions actions, const DockTabBarContext& group, MenuHa
   const auto group_anchor = anchor ? anchor->id : 0;
   std::vector<View> tabs;
   std::size_t selected_index = 0;
+  float offset = 0.0F, start = 0.0F, end = 0.0F;
   for (const auto& item : group.Items()) {
     const auto panel = std::string(item.id);
     const auto tab = actions.workspace->Panel(panel);
@@ -2912,7 +2914,14 @@ View FileTabBar(WorkbenchActions actions, const DockTabBarContext& group, MenuHa
       }
       if (parent_label.empty()) parent_label = "#" + panel;
     }
-    if (panel == selected) selected_index = tabs.size();
+    const float width = std::clamp(measure_name(name) + 62.0F, 104.0F, 200.0F)
+        + (parent_label.empty() ? 0.0F : 65.0F);
+    if (panel == selected) {
+      selected_index = tabs.size();
+      start = offset;
+      end = offset + width;
+    }
+    offset += width + file_tab_gap;
     const EditorTabDrag drag{actions.workspace, tab->id};
     const bool code = !tab->unresolved.Get().has_value();
     const bool dirty = tab->Dirty();
@@ -2965,7 +2974,7 @@ View FileTabBar(WorkbenchActions actions, const DockTabBarContext& group, MenuHa
         .On<DragSourceEvents::Canceled>([actions, drag](const DragEvent&) {
           actions.FinishTabDrag(drag, false);
         });
-    tabs.push_back(std::move(row).With(Frame{.width = file_tab_width},
+    tabs.push_back(std::move(row).With(Frame{.width = width},
         TrackDropArea{actions.workspace->drop_layout,
             {.kind = DropArea::Kind::EditorTab, .editor = tab->id, .group_anchor = group_anchor}})
         .On<ViewEvents::ContextMenuRequested>([actions, tab, panel, menu](Point point) {
@@ -2987,12 +2996,13 @@ View FileTabBar(WorkbenchActions actions, const DockTabBarContext& group, MenuHa
           menu.ShowAt(point, std::move(entries));
         }).Key(panel));
   }
-  return ScrollableFileTabs(std::move(tabs), selected, selected_index, actions.workspace->drop_layout, group_anchor);
+  return ScrollableFileTabs(std::move(tabs), selected, selected_index, start, end, actions.workspace->drop_layout, group_anchor);
 }
 
 [[huxerui::composable]]
 View DocumentArea(WorkbenchActions actions) {
   const auto tab_menu = UseMenu();
+  auto& tab_measurer = UseTextMeasurer();
   const auto tabs = actions.workspace->tabs.Get();
   const auto selected = actions.workspace->selected.Get();
   const auto& theme = UseTheme();
@@ -3053,8 +3063,12 @@ View DocumentArea(WorkbenchActions actions) {
     }
     if (desktop) {
       content = DockLayout(std::move(panels), tree)
-          .TabBar([actions, tab_menu, theme](const DockTabBarContext& group) {
-            return FileTabBar(actions, group, tab_menu, theme);
+          .TabBar([actions, tab_menu, theme, &tab_measurer](const DockTabBarContext& group) {
+            const auto font = Font::FromFamily(theme.typography.family, theme.typography.body_small).WithWeight(FontWeight::Medium);
+            return FileTabBar(actions, group, tab_menu, theme, [&](const std::string& name) {
+              return tab_measurer.MeasureText(name, TextStyle{font, theme.colors.on_surface},
+                  std::numeric_limits<float>::infinity(), TextLayoutOptions{.wrap = TextWrap::NoWrap}).size.width;
+            });
           })
           .OnChanged([actions](DockTree next) { actions.ApplyEditorLayout(std::move(next)); })
           .With(Grow());
