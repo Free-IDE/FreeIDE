@@ -541,6 +541,40 @@ void FileTreeHorizontalScroll(const File& directory, const char* package_path) {
     WaitForFixture(ui, [&] { return leaf.Exists(); });
     const auto bounds = viewport.One().visible_bounds;
     const auto before = leaf.One().bounds;
+    const auto first_row = tree_item(levels.front()).One().bounds;
+    const float y = first_row.y + first_row.height / 2;
+    const auto mouse = [&](PointerEventType type, Point point, PointerButton button = PointerButton::None) {
+      ui.SendPointer({.type = type, .pointer_id = 41, .position = point, .device_kind = PointerDeviceKind::Mouse,
+                      .changed_button = button, .pressed_buttons = type == PointerEventType::Down ? button : PointerButton::None});
+      ui.Pump(16ms);
+    };
+    const auto painted = [&](std::string_view alpha) {
+      return ui.CaptureSnapshot().ToString().find(alpha) != std::string::npos;
+    };
+    const Point label{bounds.x + 90, y};
+    const Point outside{bounds.x + bounds.width + 12, y};
+    mouse(PointerEventType::Move, outside);
+    Check(!painted("alpha=0.090000"), "No file tree hover before entry");
+    mouse(PointerEventType::Move, label);
+    Check(painted("alpha=0.090000"), "Hover on a folder label with a tooltip paints the row");
+    mouse(PointerEventType::Move, {bounds.x + 3, y});
+    Check(painted("alpha=0.090000"), "Hover persists across the indentation gutter");
+    mouse(PointerEventType::Down, label, PointerButton::Primary);
+    Check(painted("alpha=0.200000"), "Press replaces the hover layer");
+    mouse(PointerEventType::Cancel, label);
+    mouse(PointerEventType::Move, outside);
+    Check(!painted("alpha=0.090000"), "Leaving the tree clears hover after cancellation");
+    mouse(PointerEventType::Move, label);
+    mouse(PointerEventType::Down, label, PointerButton::Primary);
+    mouse(PointerEventType::Up, label, PointerButton::Primary);
+    Check(painted("alpha=0.090000") && !painted("alpha=0.200000"),
+          "Releasing the mouse restores hover instead of retaining the press");
+    const auto adjacent = tree_item(levels[1]).One().bounds;
+    mouse(PointerEventType::Move, {label.x, adjacent.y + adjacent.height / 2});
+    Check(painted("alpha=0.090000"), "Hover follows the next visible row");
+    mouse(PointerEventType::Move, outside);
+    Check(!painted("alpha=0.090000") && !painted("alpha=0.200000"),
+          "Leaving the sidebar clears both transient layers");
     const auto right = bounds.x + bounds.width;
     Check(before.x + before.width > right, "The deep row extends horizontally beyond the sidebar");
     const Point position{bounds.x + bounds.width / 2.0F, bounds.y + bounds.height / 2.0F};

@@ -3174,6 +3174,56 @@ Color SidebarRowFill(const ColorScheme& colors, SidebarRowFeedback feedback) {
   }
   return fill;
 }
+// Descendant tooltips and disclosure controls own their own hover targets.
+// Observe the whole tree route and paint one band using the realized row bounds.
+struct TreePointerFeedback {
+  class Extension;
+  std::optional<Point> position;
+  PointerButton button = PointerButton::None;
+  Color fill;
+  bool operator==(const TreePointerFeedback&) const = default;
+};
+
+class TreePointerFeedback::Extension final : public NodeExtension {
+ public:
+  Extension(ViewNode&, const TreePointerFeedback& value) : value_(value) {}
+  void Update(ViewNode&, const TreePointerFeedback& value) {
+    if (value_ == value) return;
+    value_ = value;
+    InvalidatePaint();
+  }
+  PaintInvalidation PrepareGeometry(ViewNode& node, TextMeasurer&) override {
+    const auto next = HitBand(node);
+    if (next == band_) return PaintInvalidation::None;
+    band_ = next;
+    return PaintInvalidation::Foreground;
+  }
+  void PaintAboveContent(const ViewNode&, PaintContext& paint) const override {
+    if (!band_.IsEmpty()) paint.DrawRect(band_, value_.fill);
+  }
+ private:
+  Rect HitBand(ViewNode& node) const {
+    if (!value_.position) return {};
+    const auto point = node.WindowToLocal(*value_.position);
+    if (!point || !node.Bounds().Contains(*point)) return {};
+    for (const auto& child : node.Children()) {
+      const auto bounds = child.PresentationBounds();
+      if (!child.IsEnabled() || !bounds.Contains(*value_.position)) continue;
+      const auto top = node.WindowToLocal({bounds.x, bounds.y});
+      if (!top) return {};
+      return Rect{node.Bounds().x, top->y, node.Bounds().width, bounds.height}.Intersection(node.Bounds());
+    }
+    return {};
+  }
+  Rect band_{};
+  TreePointerFeedback value_;
+};
+
+struct TreePointer {
+  std::optional<Point> position;
+  PointerButton button = PointerButton::None;
+  bool operator==(const TreePointer&) const = default;
+};
 
 [[huxerui::composable]]
 View SidebarActionRow(View label, std::string name, bool desktop, float row_height, bool enabled,
@@ -3181,8 +3231,6 @@ View SidebarActionRow(View label, std::string name, bool desktop, float row_heig
                       std::optional<Color> drop_fill = std::nullopt) {
   const auto menu = UseMenu();
   const auto anchor = UseViewHandle();
-  const auto& colors = UseTheme().colors;
-  // TreeView paints the entire row, including the disclosure and indentation gutter.
   const auto background = drop_fill.value_or(Color::Transparent());
   const auto open_menu = [enabled, entries, menu](Point point) {
     if (enabled) {
@@ -3305,12 +3353,11 @@ View FilesSidebar(WorkbenchActions actions, bool desktop, float row_height) {
   }
   tree_style.selected_background = colors.primary_container;
   tree_style.item_padding = 0.0F;
-  tree_style.indication = Indication{
-      .hover = IndicationLayer{.fill = SidebarRowFill(colors, SidebarRowFeedback::Hover),
-                               .enter = SnapSpec{}, .exit = SnapSpec{}},
-      .press = IndicationLayer{.fill = SidebarRowFill(colors, SidebarRowFeedback::Press),
-                               .enter = SnapSpec{}, .exit = SnapSpec{}},
-  };
+  tree_style.indication = Indication{};
+  const auto pointer = UseState(TreePointer{});
+  const auto feedback = pointer->button == PointerButton::Secondary ? SidebarRowFeedback::ContextPress :
+      pointer->button == PointerButton::Primary ? SidebarRowFeedback::Press : SidebarRowFeedback::Hover;
+  const auto highlight = TreePointerFeedback{pointer->position, pointer->button, SidebarRowFill(colors, feedback)};
   const auto workspace = actions.workspace;
   const auto selected = workspace->Selected();
   const auto selected_entry = selected ? FolderFileRow(selected, *workspace) : Entry{};
@@ -3434,7 +3481,22 @@ View FilesSidebar(WorkbenchActions actions, bool desktop, float row_height) {
         }
       }).OnActivated(open)
       .Style(tree_style).DisclosureIcon(app::images::chevron_right).ItemExtent(row_height).Label(l10n::files)
-      .With(ScrollBar());
+      .With(ScrollBar(), highlight)
+      .On<ViewEvents::Hover>([pointer](const HoverEvent& event) {
+        if (pointer->button != PointerButton::None) return;
+        if (event.type == HoverEventType::Leave) pointer = TreePointer{};
+        else pointer = TreePointer{event.window_position};
+      })
+      .On<ViewEvents::PointerIntercept>([pointer](const PointerEvent& event) {
+        if (event.type == PointerEventType::Down) {
+          pointer = TreePointer{event.position, event.changed_button};
+        } else if (event.type == PointerEventType::Cancel || event.type == PointerEventType::Move) {
+          if (pointer->button != PointerButton::None) pointer = TreePointer{};
+        } else if (event.type == PointerEventType::Up) {
+          pointer = event.device_kind == PointerDeviceKind::Touch ? TreePointer{} : TreePointer{event.position};
+        }
+        return false;
+      });
   auto content = FileTreeContent{std::move(tree)}.With(Frame{.min_width = content_width});
   auto viewport = ScrollView(std::move(content)).ScrollAxis(Axis::Horizontal).FillViewport().Controller(horizontal)
       .With(Grow(), ScrollBar()).Key("file-tree-viewport")
