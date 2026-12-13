@@ -1,4 +1,5 @@
 #include <huxerui/huxerui.h>
+#include "../src/status_bar.h"
 #include <huxerui/codeeditor.h>
 #include <huxerui/testing/ui_test.h>
 
@@ -590,12 +591,15 @@ View TitleStatusFixture() {
       }.With(Frame{.width = 255.0F}, CrossAlign(CrossAxisAlignment::Center)),
     }.With(CrossAlign(CrossAxisAlignment::Start)),
     Row {Text("Document")}.With(Grow()).Key("document"),
-    StatusBar(showing.Get() ? std::string("Saved ") + long_filename : ""),
+    EditorStatusBar({}, showing.Get() ? std::string("Saved ") + long_filename : ""),
   }.With(CrossAlign(CrossAxisAlignment::Stretch));
 }
 
 void TitleAndStatus(Size viewport) {
-  const Application app(TitleStatusFixture, {.show_debug_overlay = false});
+  const Application app(TitleStatusFixture, {.show_debug_overlay = false,
+      .application_hooks = {[](ApplicationContext& context) {
+        context.Provide(std::make_shared<SettingsStore>(std::nullopt));
+      }}});
   UiTest ui(app, {.viewport = viewport});
   Check(ui.CaptureSnapshot().ToString().find("…") != std::string::npos, "A narrow file title draws an ellipsis");
   Check(ui.FindSemantics(UiSemanticSelector::Identifier("filename")).One().label == long_filename,
@@ -612,6 +616,8 @@ void TitleAndStatus(Size viewport) {
   }
   const auto document = ui.Find(UiSelector::Key("document"));
   const auto bounds = document.One().bounds;
+  Check(ui.Find(UiSelector::Key("editor-status-bar")).Count() == 1 && !ui.Find(UiSelector::Key("status-bar")).Exists(),
+        "Only the window footer reserves space, even with no message");
   const auto status = ui.FindSemantics(UiSemanticSelector::Identifier("preview-status"));
   const auto toggle = ui.Find(UiSelector::Text("Toggle status"));
   toggle.Tap();

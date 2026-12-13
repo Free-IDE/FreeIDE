@@ -1,4 +1,5 @@
 #include "status_bar.h"
+#include "labels.h"
 #include "settings.h"
 #include <algorithm>
 
@@ -85,7 +86,7 @@ View StatusGroup(std::vector<StatusBarEntry> items, int limit, bool right, std::
 }
 }
 [[huxerui::composable]]
-huxerui::View EditorStatusBar(std::vector<StatusBarEntry> entries) {
+huxerui::View EditorStatusBar(std::vector<StatusBarEntry> entries, std::string message) {
   using namespace huxerui;
   const auto settings=UseService<SettingsStore>();
   const auto preferences=settings->Get().status_bar;
@@ -105,7 +106,7 @@ huxerui::View EditorStatusBar(std::vector<StatusBarEntry> entries) {
   const auto& colors=UseTheme().colors;
   return Column{
     Divider(),
-    Row{StatusGroup(std::move(left),preferences.left_limit,false,settings),Spacer().With(Grow()),
+    Row{StatusGroup(std::move(left),preferences.left_limit,false,settings),StatusMessage(message).With(Grow()),
         StatusGroup(std::move(right),preferences.right_limit,true,settings)}
       .With(Frame{.min_height=25.0F},CrossAlign(CrossAxisAlignment::Center),Background(colors.surface))
       .OnClick([] {})

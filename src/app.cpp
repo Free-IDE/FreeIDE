@@ -263,9 +263,9 @@ class SourceHighlighter final : public ce::DecorationProvider {
 } // namespace
 
 [[huxerui::composable]]
-View WindowStatusBar(std::shared_ptr<EditorStatusSource> source) {
+View WindowStatusBar(std::shared_ptr<EditorStatusSource> source, std::string message) {
   const auto read = source ? source->reader.Get() : nullptr;
-  return EditorStatusBar(read ? (*read)() : std::vector<StatusBarEntry>{})
+  return EditorStatusBar(read ? (*read)() : std::vector<StatusBarEntry>{}, message)
       .With(Frame{.min_height = 26.0F});
 }
 

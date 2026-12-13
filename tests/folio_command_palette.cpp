@@ -633,6 +633,16 @@ void FindReplaceFlow(const char* package_path, Size viewport) {
   Check(!replace.One().focused, "The platform shortcut expands Replace and focuses the Find field");
   Send(ui, {{.kind = TextInputCommandKind::CommitText, .text = "词"}});
   WaitForFixture(ui, [&] { return all.One().enabled; });
+  {
+    const auto footer = ui.Find(UiSelector::Key("editor-status-bar")).One().bounds;
+    const auto editor = ui.Find(UiSelector::Key("source-editor")).One().bounds;
+    Check(!ui.Find(UiSelector::Key("status-bar")).Exists() &&
+              std::abs(editor.y + editor.height - footer.y) < 1.0F,
+          "No empty message row between the editor and the window footer");
+    Check(footer.height >= 25.0F && std::abs(footer.y + footer.height - viewport.height) < 1.0F &&
+              std::abs(footer.width - viewport.width) < 1.0F,
+          "The full-width status bar remains at the bottom of the window");
+  }
   tap(previous);
   Check(count.One().label == "Match 3 of 3", "Previous match wraps to the final result");
   tap(next);

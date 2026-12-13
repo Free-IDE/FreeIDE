@@ -11,6 +11,7 @@ if (TARGET HuxerUI::testing)
         ../src/settings.cpp
         ../src/navigation_dialog.cpp
         ../src/plugin_install_ui.cpp
+        ../src/status_bar.cpp
         ../src/shortcut_settings.cpp
         ../src/shortcuts.cpp
         ../src/syntax_highlight.cpp)

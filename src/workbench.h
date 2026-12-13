@@ -26,7 +26,7 @@ struct EditorStatusSource {
   huxerui::State<std::shared_ptr<Read>> reader{std::shared_ptr<Read>{}};
 };
 
-huxerui::View WindowStatusBar(std::shared_ptr<EditorStatusSource> source);
+huxerui::View WindowStatusBar(std::shared_ptr<EditorStatusSource> source, std::string message = {});
 
 struct SourceEditorOptions {
   huxerui::codeeditor::Document document;

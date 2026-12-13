@@ -25,5 +25,5 @@ struct StatusBarEntry {
   std::function<void()> activate;
   std::vector<StatusBarAction> actions;
 };
-huxerui::View EditorStatusBar(std::vector<StatusBarEntry> entries);
+huxerui::View EditorStatusBar(std::vector<StatusBarEntry> entries, std::string message = {});
 } // namespace folio

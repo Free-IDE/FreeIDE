@@ -12,7 +12,7 @@ namespace folio {
 huxerui::View EllipsizedLabel(std::string label, huxerui::Color color, huxerui::Semantics semantics = {},
                              std::optional<huxerui::Font> font = {});
 
-/// Reserves the same footer height for the workbench whether or not it has a status to announce.
-huxerui::View StatusBar(std::string message);
+/// Fills the space between the two groups of window status items.
+huxerui::View StatusMessage(std::string message);
 
 } // namespace folio

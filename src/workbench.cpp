@@ -3011,7 +3011,6 @@ View DocumentArea(WorkbenchActions actions) {
   const bool desktop = actions.application.SupportsMultipleWindows();
   const auto tree = actions.workspace->editors.Get();
   View content;
-  const auto active = actions.workspace->Selected();
   if (tabs.empty()) {
     content = EmptyWorkspace(actions, theme);
     if (desktop) {
@@ -3078,6 +3077,13 @@ View DocumentArea(WorkbenchActions actions) {
       content = IndexedPages(std::move(pages), index).With(Grow());
     }
   }
+  return Column{std::move(content).Key("document-content")}
+      .With(CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.background));
+}
+
+[[huxerui::composable]]
+View WorkbenchFooter(WorkbenchActions actions) {
+  const auto active = actions.workspace->Selected();
   auto status = actions.workspace->status.Get();
 #ifdef FREEIDE_HAS_PLUGINKIT
   const auto& plugins = actions.folio->file_plugins;
@@ -3097,10 +3103,7 @@ View DocumentArea(WorkbenchActions actions) {
   if (status.empty() && actions.folio->store->WriteFailed()) {
     status = UseString(l10n::workspace_write_failed);
   }
-  return Column {
-    std::move(content).Key("document-content"),
-    StatusBar(std::move(status)),
-  }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.background));
+  return WindowStatusBar(active && !active->unresolved.Get() ? active->status_source : nullptr, std::move(status));
 }
 
 View SidebarLabel(View icon, std::string label, Color color) {
@@ -4209,8 +4212,7 @@ View Workbench(State<WorkbenchKeyHandler> dispatch) {
   const auto file_icon = UseVectorImage(app::images::file_text);
   const auto folder_icon = UseVectorImage(app::images::folder);
   const auto viewport = UseViewportClass();
-  const auto current = workspace->Selected();
-  auto footer = WindowStatusBar(current && !current->unresolved.Get() ? current->status_source : nullptr);
+  auto footer = WorkbenchFooter(actions);
   if (desktop) {
     return Column {
       WorkbenchBar(actions, true),
