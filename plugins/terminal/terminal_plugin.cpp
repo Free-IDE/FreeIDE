@@ -285,21 +285,19 @@ View TerminalContent(std::shared_ptr<TerminalToolModel> model) {
         const auto close_label = "Close " + tab.title;
         tab_views.Add(Column{
             Row{
-                Row{Text(tab.title, TextRole::Label).LineLimit(1).With(
-                    Foreground(selected ? colors.on_surface : colors.on_surface_variant))}
-                    .OnClick([model, id = tab.id] {
-                        if (!model->stopping) model->tabs.Update([id](auto& value) { value.selected = id; });
-                    }).With(Frame{.height = tab_height}, Padding(EdgeInsets::Symmetric(10.0F, 0.0F)),
-                        CrossAlign(CrossAxisAlignment::Center), Focusable{}, theme.interactions.indication,
-                        PointerCursor(PointerCursorKind::Hand),
-                        Semantics{.role = SemanticRole::Tab, .label = tab.title, .selected = selected}),
+                Text(tab.title, TextRole::Label).LineLimit(1).With(Padding(EdgeInsets::Symmetric(10.0F, 0.0F)),
+                    Foreground(selected ? colors.on_surface : colors.on_surface_variant)),
                 ProvideEnvironment(close_style, Button(tab.closing ? "…" : "×").OnClick([model, tasks, id = tab.id] { CloseTab(model, tasks, id); })
                     .With(Frame{.width = tab_height, .height = tab_height},
                           Enabled(!tab.closing && !tabs.shutting_down), Tooltip(close_label), Semantics{.label = close_label})),
             }.With(CrossAlign(CrossAxisAlignment::Center)),
             Row{}.With(Frame{.height = 2.0F}, Background(selected ? colors.primary : Color::Transparent())),
-        }.With(CrossAlign(CrossAxisAlignment::Stretch),
-               Background(selected ? colors.surface_container : Color::Transparent())).Key(tab.id));
+        }.OnClick([model, id = tab.id] {
+            if (!model->stopping) model->tabs.Update([id](auto& value) { value.selected = id; });
+        }).With(CrossAlign(CrossAxisAlignment::Stretch), Focusable{}, theme.interactions.indication,
+                PointerCursor(PointerCursorKind::Hand), Enabled(!tab.closing && !tabs.shutting_down),
+                Semantics{.role = SemanticRole::Tab, .label = tab.title, .selected = selected},
+                Background(selected ? colors.surface_container : Color::Transparent())).Key(tab.id));
     }
     View body = Text(tabs.shutting_down ? "Closing terminals…" : "Select New Terminal to start a session.")
         .With(Padding(12.0F), Grow());
