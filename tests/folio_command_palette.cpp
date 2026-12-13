@@ -237,7 +237,8 @@ void WorkspaceStorage(const File& directory) {
                     {.id = 12, .name = "Notes.md", .folder = 1, .relative = {"Meeting", "Notes.md"}}},
            .selected = 12, .sidebar_width = 310.0F, .sidebar_visible = false,
            .left_panel = "freeide.example.side-panel:counter-left", .right_panel = "freeide.example.side-panel:counter-right",
-           .right_panel_width = 250.0F},
+           .right_panel_width = 250.0F, .bottom_panel = "freeide.test.native-editor:bottom",
+            .bottom_panel_height = 210.0F},
           {.id = "second", .folders = {{1, "Shared", {}}},
            .tabs = {{.id = 16, .name = "settings.json", .folder = 1, .relative = {"settings.json"}}}, .selected = 16},
       },
@@ -260,8 +261,20 @@ void WorkspaceStorage(const File& directory) {
   const auto file = directory.Child("workspace.json");
   auto text = file.ReadString().Value();
   auto legacy = nlohmann::json::parse(text);
+  legacy["windows"][0].erase("bottom_panel");
+  legacy["windows"][0].erase("bottom_panel_height");
+  Check(file.WriteString(legacy.dump()), "Write a workspace saved before bottom panels existed");
+  const auto legacy_window = WorkspaceStore(directory).Get().windows.front();
+  auto expected_legacy = remaining.windows.front();
+  expected_legacy.bottom_panel.clear();
+  expected_legacy.bottom_panel_height = default_bottom_panel_height;
+  Check(legacy_window == expected_legacy,
+        "Old records default to a closed bottom panel without changing existing window metadata");
+  store.Set({.active_window = remaining.active_window, .windows = {legacy_window}});
+  Check(WorkspaceStore(directory).Get().windows.front() == legacy_window,
+        "Saving and reopening a legacy window preserves its default bottom panel height");
   legacy.erase("recent");
-  Check(file.WriteString(legacy.dump()), "Write a workspace saved before recent locations existed");
+  Check(file.WriteString(legacy.dump()), "Restore the legacy recent-location migration fixture");
   const auto migrated = WorkspaceStore(directory).Get().recent;
   Check(migrated.size() == 1 && migrated.front().kind == RecentKind::Folder && migrated.front().name == "Project",
         "A previously mounted folder is migrated into the recent list");
@@ -528,6 +541,40 @@ void FileTreeHorizontalScroll(const File& directory, const char* package_path) {
     WaitForFixture(ui, [&] { return leaf.Exists(); });
     const auto bounds = viewport.One().visible_bounds;
     const auto before = leaf.One().bounds;
+    const auto first_row = tree_item(levels.front()).One().bounds;
+    const float y = first_row.y + first_row.height / 2;
+    const auto mouse = [&](PointerEventType type, Point point, PointerButton button = PointerButton::None) {
+      ui.SendPointer({.type = type, .pointer_id = 41, .position = point, .device_kind = PointerDeviceKind::Mouse,
+                      .changed_button = button, .pressed_buttons = type == PointerEventType::Down ? button : PointerButton::None});
+      ui.Pump(16ms);
+    };
+    const auto painted = [&](std::string_view alpha) {
+      return ui.CaptureSnapshot().ToString().find(alpha) != std::string::npos;
+    };
+    const Point label{bounds.x + 90, y};
+    const Point outside{bounds.x + bounds.width + 12, y};
+    mouse(PointerEventType::Move, outside);
+    Check(!painted("alpha=0.090000"), "No file tree hover before entry");
+    mouse(PointerEventType::Move, label);
+    Check(painted("alpha=0.090000"), "Hover on a folder label with a tooltip paints the row");
+    mouse(PointerEventType::Move, {bounds.x + 3, y});
+    Check(painted("alpha=0.090000"), "Hover persists across the indentation gutter");
+    mouse(PointerEventType::Down, label, PointerButton::Primary);
+    Check(painted("alpha=0.200000"), "Press replaces the hover layer");
+    mouse(PointerEventType::Cancel, label);
+    mouse(PointerEventType::Move, outside);
+    Check(!painted("alpha=0.090000"), "Leaving the tree clears hover after cancellation");
+    mouse(PointerEventType::Move, label);
+    mouse(PointerEventType::Down, label, PointerButton::Primary);
+    mouse(PointerEventType::Up, label, PointerButton::Primary);
+    Check(painted("alpha=0.090000") && !painted("alpha=0.200000"),
+          "Releasing the mouse restores hover instead of retaining the press");
+    const auto adjacent = tree_item(levels[1]).One().bounds;
+    mouse(PointerEventType::Move, {label.x, adjacent.y + adjacent.height / 2});
+    Check(painted("alpha=0.090000"), "Hover follows the next visible row");
+    mouse(PointerEventType::Move, outside);
+    Check(!painted("alpha=0.090000") && !painted("alpha=0.200000"),
+          "Leaving the sidebar clears both transient layers");
     const auto right = bounds.x + bounds.width;
     Check(before.x + before.width > right, "The deep row extends horizontally beyond the sidebar");
     const Point position{bounds.x + bounds.width / 2.0F, bounds.y + bounds.height / 2.0F};
@@ -620,6 +667,16 @@ void FindReplaceFlow(const char* package_path, Size viewport) {
   Check(!replace.One().focused, "The platform shortcut expands Replace and focuses the Find field");
   Send(ui, {{.kind = TextInputCommandKind::CommitText, .text = "词"}});
   WaitForFixture(ui, [&] { return all.One().enabled; });
+  {
+    const auto footer = ui.Find(UiSelector::Key("editor-status-bar")).One().bounds;
+    const auto editor = ui.Find(UiSelector::Key("source-editor")).One().bounds;
+    Check(!ui.Find(UiSelector::Key("status-bar")).Exists() &&
+              std::abs(editor.y + editor.height - footer.y) < 1.0F,
+          "No empty message row between the editor and the window footer");
+    Check(footer.height >= 25.0F && std::abs(footer.y + footer.height - viewport.height) < 1.0F &&
+              std::abs(footer.width - viewport.width) < 1.0F,
+          "The full-width status bar remains at the bottom of the window");
+  }
   tap(previous);
   Check(count.One().label == "Match 3 of 3", "Previous match wraps to the final result");
   tap(next);
@@ -629,7 +686,8 @@ void FindReplaceFlow(const char* package_path, Size viewport) {
     const auto count_bounds = count.One().bounds;
     const auto previous_bounds = previous.One().bounds;
     const auto next_bounds = next.One().bounds;
-    Check(query_bounds.width >= 180.0F && count_bounds.y >= query_bounds.y &&
+    // The compact workbench reserves 40 logical units for the persistent tools rail.
+    Check(query_bounds.width >= 140.0F && count_bounds.y >= query_bounds.y &&
               count_bounds.y + count_bounds.height <= query_bounds.y + query_bounds.height &&
               previous_bounds.y == query_bounds.y && next_bounds.y == query_bounds.y &&
               previous_bounds.width <= 32.0F && next_bounds.width <= 32.0F,

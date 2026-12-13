@@ -112,16 +112,13 @@ View EllipsizedLabel(std::string label, Color color, Semantics semantics, std::o
 }
 
 [[huxerui::composable]]
-View StatusBar(std::string message) {
-  const auto& colors = UseTheme().colors;
-  const auto label = message.empty() ? View{} :
-      EllipsizedLabel(message, colors.on_surface_variant, {
-          .identifier = "preview-status", .live_region = SemanticLiveRegion::Polite,
-      }).With(Grow(), Tooltip(message));
-  return Row {
-    label,
-  }.With(Frame{.height = 25.0F}, Padding(EdgeInsets::Symmetric(12.0F, 0.0F)),
-         CrossAlign(CrossAxisAlignment::Center), Background(colors.surface_container)).Key("status-bar");
+View StatusMessage(std::string message) {
+  if (message.empty()) return Spacer();
+  const auto& theme = UseTheme();
+  return EllipsizedLabel(message, theme.colors.on_surface_variant, {
+      .identifier = "preview-status", .live_region = SemanticLiveRegion::Polite,
+  }, Font::FromFamily(theme.typography.family, theme.typography.body_small))
+      .With(Padding(EdgeInsets::Symmetric(6.0F, 0.0F)), Tooltip(message));
 }
 
 } // namespace folio

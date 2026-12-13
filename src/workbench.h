@@ -5,6 +5,7 @@
 #include <huxerui/huxerui.h>
 #include <huxerui/codeeditor.h>
 
+#include "status_bar.h"
 namespace folio {
 
 class WorkspaceStore;
@@ -19,6 +20,14 @@ struct FindPanelState {
   bool operator==(const FindPanelState&) const = default;
 };
 
+// Each tab supplies live values to the single footer in its owning window.
+struct EditorStatusSource {
+  using Read = std::function<std::vector<StatusBarEntry>()>;
+  huxerui::State<std::shared_ptr<Read>> reader{std::shared_ptr<Read>{}};
+};
+
+huxerui::View WindowStatusBar(std::shared_ptr<EditorStatusSource> source, std::string message = {});
+
 struct SourceEditorOptions {
   huxerui::codeeditor::Document document;
   std::string language;
@@ -29,6 +38,7 @@ struct SourceEditorOptions {
   bool available;
   bool read_only;
   std::function<void(std::string)> changed;
+  std::shared_ptr<EditorStatusSource> status_source;
 };
 
 huxerui::View SourceEditorPane(huxerui::codeeditor::EditorController editor, SourceEditorOptions options);
