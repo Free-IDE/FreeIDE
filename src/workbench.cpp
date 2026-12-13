@@ -3178,20 +3178,9 @@ View SidebarActionRow(View label, std::string name, bool desktop, float row_heig
                       std::optional<Color> drop_fill = std::nullopt) {
   const auto menu = UseMenu();
   const auto anchor = UseViewHandle();
-  const auto hovered = UseState(false);
-  const auto pressed = UseState(PointerButton::None);
   const auto& colors = UseTheme().colors;
-  auto background = drop_fill.value_or(Color::Transparent());
-  if (enabled) {
-    const auto button = pressed.Get();
-    if (button == PointerButton::Secondary) {
-      background = SidebarRowFill(colors, SidebarRowFeedback::ContextPress);
-    } else if (button == PointerButton::Primary) {
-      background = SidebarRowFill(colors, SidebarRowFeedback::Press);
-    } else if (!drop_fill && hovered.Get()) {
-      background = SidebarRowFill(colors, SidebarRowFeedback::Hover);
-    }
-  }
+  // TreeView paints the entire row, including the disclosure and indentation gutter.
+  const auto background = drop_fill.value_or(Color::Transparent());
   const auto open_menu = [enabled, entries, menu](Point point) {
     if (enabled) {
       menu.ShowAt(point, entries());
@@ -3205,21 +3194,8 @@ View SidebarActionRow(View label, std::string name, bool desktop, float row_heig
         .With(anchor, Frame{.width = row_height, .height = row_height}, Enabled(enabled)),
   }.With(Frame{.height = row_height}, CrossAlign(CrossAxisAlignment::Center),
          Background(background))
-      .On<ViewEvents::Hover>([hovered](const HoverEvent& event) {
-        const bool inside = event.type != HoverEventType::Leave;
-        if (hovered.Get() != inside) hovered = inside;
-      })
-      // The binding makes custom content targetable for context menus and leaves gesture ownership to TreeView.
-      .On<ViewEvents::Pointer>([enabled, pressed](const PointerEvent& event) {
-        const auto current = pressed.Get();
-        if (event.type == PointerEventType::Cancel ||
-            (event.type == PointerEventType::Up && event.changed_button == current)) {
-          if (current != PointerButton::None) pressed = PointerButton::None;
-        } else if (enabled && event.type == PointerEventType::Down &&
-                   (event.changed_button == PointerButton::Primary || event.changed_button == PointerButton::Secondary)) {
-          pressed = event.changed_button;
-        }
-      })
+      // Keep the context menu hit target without adding a second click gesture.
+      .On<ViewEvents::Pointer>([](const PointerEvent&) {})
       .On<ViewEvents::ContextMenuRequested>(open_menu);
   if (!desktop) {
     return std::move(row).With(LongPressGesture{}).On<LongPressEvents::Ended>([open_menu](const LongPressEvent& event) {
@@ -3325,6 +3301,7 @@ View FilesSidebar(WorkbenchActions actions, bool desktop, float row_height) {
     tree_style.indicator_size = 12.0F;
   }
   tree_style.selected_background = colors.primary_container;
+  tree_style.item_padding = 0.0F;
   tree_style.indication = Indication{
       .hover = IndicationLayer{.fill = SidebarRowFill(colors, SidebarRowFeedback::Hover),
                                .enter = SnapSpec{}, .exit = SnapSpec{}},
