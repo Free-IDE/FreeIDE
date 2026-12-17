@@ -150,6 +150,107 @@ void StatusBarSettingsFlow(const std::shared_ptr<PlatformResources>& resources) 
         "Reset removes the override without adding registered defaults");
 }
 
+void LocalizedSettingsFlow(const std::shared_ptr<PlatformResources>& resources) {
+  std::shared_ptr<SettingsStore> store;
+  const Application app(SettingsFixture, {.show_debug_overlay = false,
+      .application_hooks = {[&](ApplicationContext& context) {
+        store = std::make_shared<SettingsStore>(std::nullopt);
+        auto settings = store->Get();
+        settings.status_bar.positions["example:mode"] = "hidden";
+        store->Set(std::move(settings));
+        context.Provide(store);
+      }}});
+  UiTest ui(app, {.viewport = {980, 740}, .resources = {.locale = Locale::FromLanguageTag("zh-CN")},
+                  .resource_provider = resources});
+  ui.Find(UiSelector::Text("Open settings")).Tap();
+  ui.Pump(300ms);
+  const auto search = ui.Find(UiSelector::Key("navigation-search-field"));
+  const auto filter = [&](const char* query, const char* target) {
+    search.Tap();
+    search.ReplaceText(query);
+    Check(ui.Find(UiSelector::Key(target)).Exists(), std::string("Localized settings search: ") + query);
+  };
+  filter("快捷键", "nav-keyboard-shortcuts");
+  filter("语法高亮", "nav-syntax-options");
+  filter("历史行数", "nav-terminal-options");
+  filter("  溢出菜单  ", "nav-status-bar-options");
+  Check(!ui.Find(UiSelector::Key("nav-editor-options")).Exists(), "Chinese search filters unrelated tabs");
+  ui.Find(UiSelector::Key("nav-status-bar-options")).Tap();
+  Check(ui.Find(UiSelector::Text("状态栏")).Exists() && ui.Find(UiSelector::Text("自定义项目位置")).Exists() &&
+            ui.FindSemantics(UiSemanticSelector::Identifier("status-bar-left-limit")).One().label == "左侧显示数量" &&
+            ui.FindSemantics(UiSemanticSelector::Identifier("status-bar-right-limit")).One().label == "右侧显示数量",
+        "Chinese localized heading and slider accessibility labels");
+  ui.Find(UiSelector::Text("右侧")).Tap();
+  Check(store->Get().status_bar.positions.at("example:mode") == "right", "Translated control keeps the storage key");
+  ui.Find(UiSelector::Text("重置")).Tap();
+  Check(ui.Find(UiSelector::Text("尚未自定义项目位置。")).Exists(), "Localized empty status overrides");
+  filter("代码字体", "nav-editor-options");
+  ui.Find(UiSelector::Key("nav-editor-options")).Tap();
+  const auto font = ui.Find(UiSelector::Key("editor-font-family"));
+  font.Tap();
+  font.ReplaceText("Cascadia Mono");
+  Check(store->Get().editor.code_font.empty() && ui.Find(UiSelector::Text("字体名称尚未应用")).Exists() &&
+            !ui.Find(UiSelector::Text("设置会自动保存")).Exists(), "Unapplied font edits never claim to be saved");
+  ui.Find(UiSelector::Text("应用")).Tap();
+  Check(store->Get().editor.code_font == "Cascadia Mono" && !ui.Find(UiSelector::Text("字体名称尚未应用")).Exists(),
+        "Applying the code font clears its local draft indication");
+}
+
+void PluginSettingsSearchFlow(const std::shared_ptr<PlatformResources>& resources) {
+  struct Probe { bool opened = false; };
+  const auto probe = std::make_shared<Probe>();
+  const Application app([]() -> View {
+    return Scope([]() -> View {
+      const auto dialog = UseDialog();
+      const auto probe = UseService<Probe>();
+      return Button("Settings fixture").OnClick([dialog, probe] {
+        std::vector<NavigationPage> extra;
+        for (int i = 0; i < 20; ++i) {
+          extra.push_back({"fixture:" + std::to_string(i), "Plugin " + std::to_string(i), {"keyword-" + std::to_string(i)},
+              [probe](DialogContext) {
+                probe->opened = true;
+                return Scope([]() -> View {
+                  const auto draft = UseState(TextEditingValue{});
+                  return TextField(draft).OnChanged([draft](const TextEditingValue& next) { draft = next; }).Key("plugin-draft");
+                });
+              }});
+        }
+        dialog.Show(SettingsDialog, std::move(extra), std::string("appearance-options"));
+      });
+    });
+  }, {.application_hooks = {[&](ApplicationContext& context) {
+        context.Provide(probe);
+        context.Provide(std::make_shared<SettingsStore>(std::nullopt));
+      }}});
+  UiTest ui(app, {.viewport = {320, 520}, .resource_provider = resources});
+  ui.Find(UiSelector::Text("Settings fixture")).Tap();
+  ui.Pump(300ms);
+  Check(ui.Find(UiSelector::Key("appearance-options")).One().visible_bounds.height > 80.0F,
+        "Extra plugin pages cannot push compact details offscreen");
+  const auto search = ui.Find(UiSelector::Key("navigation-search-field"));
+  search.Tap();
+  search.ReplaceText("  KEYWORD-19 ");
+  Check(!probe->opened, "Filtering titles and keywords does not instantiate plugin content");
+  ui.Find(UiSelector::Key("nav-fixture:19")).Tap();
+  const auto draft = ui.Find(UiSelector::Key("plugin-draft"));
+  Check(probe->opened && draft.Exists() && !ui.Find(UiSelector::Text("Changes are saved automatically")).Exists(),
+        "Explicit selection opens the whole plugin page with no misleading host save promise");
+  draft.Tap();
+  draft.ReplaceText("unapplied");
+  search.Tap();
+  search.ReplaceText("no-such-keyword");
+  Check(ui.Find(UiSelector::Text("No matches")).Exists() && draft.One().value == "unapplied",
+        "An empty result list keeps the current plugin draft mounted");
+  search.ReplaceText("");
+  Check(draft.One().value == "unapplied", "Clearing search preserves the plugin draft");
+  const auto done = ui.FindSemantics(UiSemanticSelector::Identifier("settings-done")).One();
+  Check(done.bounds.y >= 0 && done.bounds.y + done.bounds.height <= 520.5F,
+        "Compact settings footer remains on screen");
+  ui.TapAt(Center(done.bounds));
+  ui.PumpUntil([&] { return !ui.Find(UiSelector::Key("settings-dialog")).Exists(); });
+  Check(!draft.Exists(), "The compact footer closes settings normally");
+}
+
 void TerminalSettingsFlow(const std::shared_ptr<PlatformResources>& resources) {
   std::shared_ptr<SettingsStore> store;
   const Application app(SettingsFixture, {.show_debug_overlay = false,
@@ -497,9 +598,8 @@ void ShortcutSettingsFlow(const File& directory, bool restore, const std::shared
   const auto tap = [&](const char* id) { ui.TapAt(Center(by_id(id).One().bounds), mouse); };
   ui.Find(UiSelector::Text("Open settings")).Tap(mouse);
   ui.Pump(300ms);
-  const auto tab = ui.FindSemantics(UiSemanticSelector::AllOf(
-      UiSemanticSelector::Role(SemanticRole::Tab), UiSemanticSelector::Label("Keyboard"))).One();
-  ui.TapAt(Center(tab.bounds), mouse);
+  ui.Find(UiSelector::Key("navigation-tabs"))
+      .ScrollUntil(UiSelector::Key("nav-keyboard-shortcuts"), {.step = {70.0F, 0.0F}}).Tap(mouse);
   const auto list = ui.Find(UiSelector::Key("keyboard-shortcuts"));
   const auto edit = [&](const char* id) {
     const auto target = ui.Find(UiSelector::Key(id));
@@ -906,6 +1006,8 @@ int main(int argc, char** argv) {
     CheckLoaded(legacy, {.theme = "lilac", .editor = {.text_size = 14}});
     UiFontScaleFlow(directory.Child("ui-font"), resources);
     StatusBarSettingsFlow(resources);
+    LocalizedSettingsFlow(resources);
+    PluginSettingsSearchFlow(resources);
     TerminalSettingsFlow(resources);
     SettingsFlow({1060.0F, 500.0F}, std::nullopt, false, resources);
     SettingsFlow({360.0F, 600.0F}, directory, true, resources);

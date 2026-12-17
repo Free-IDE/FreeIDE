@@ -117,22 +117,23 @@ View CommitRow(const git_history::Row& row, std::size_t lanes, const ThemeSpec& 
       .OnClick([dialogs, row, labels] { dialogs.Show(CommitDetails, row, labels); }).Key(row.id);
 }
 
-Task<void> LoadHistory(State<PanelState> state, ProjectContext project, ApplicationHandle application) {
+Task<void> LoadHistory(State<PanelState> state, ProjectContext project, ApplicationHandle application, std::string file) {
   try {
     auto source = co_await PrepareRepository(std::move(project.reference), std::move(project.local_directory),
                                              application.Directories().temporary_directory);
-    auto history = co_await RunWorker([](RepositorySource repository) {
+    auto history = co_await RunWorker([](RepositorySource repository, const std::string& relative) {
       const auto path = repository.directory.Path();
       const auto utf8 = std::u8string_view(reinterpret_cast<const char8_t*>(path.data()), path.size());
-      return std::make_shared<const History>(load(std::filesystem::path(utf8)));
-    }, source);
+      const std::filesystem::path root(utf8);
+      return std::make_shared<const History>(relative.empty() ? load(root) : load_file(root, relative));
+    }, source, std::move(file));
     state = PanelState{.history = std::move(history)};
   } catch (const std::exception& error) {
     state = PanelState{.error = error.what()};
   }
 }
 
-View ProjectHistoryPanel(ProjectContext project) {
+View ProjectHistoryPanel(ProjectContext project, std::string file) {
   const auto& theme = UseTheme();
   const Labels labels{UseEnvironment<Locale>().LanguageTag().starts_with("zh")};
   const auto application = UseApplication();
@@ -140,12 +141,12 @@ View ProjectHistoryPanel(ProjectContext project) {
   const auto dialogs = UseDialog();
   const auto state = UseState(PanelState{});
   const auto value = state.Get();
-  const auto load_history = [state, project, application, tasks] {
+  const auto load_history = [state, project, application, tasks, file] {
     if (state->loading) return;
     state.Update([](PanelState& next) { next.loading = true; next.error.clear(); });
-    tasks.Launch(LoadHistory(state, project, application));
+    tasks.Launch(LoadHistory(state, project, application, file));
   };
-  Lifecycle(load_history, project.id);
+  Lifecycle(load_history, project.id, file);
   auto toolbar = Flow{
       Button(labels("Refresh", "刷新")).OnClick(load_history).With(Enabled(!value.loading)),
   }.With(Spacing(6.0F));
@@ -160,19 +161,24 @@ View ProjectHistoryPanel(ProjectContext project) {
       return CommitRow(history->rows[index], history->lane_count, theme, dialogs, labels, extent);
     }).ItemExtent(extent).With(Grow(), ScrollBar());
   } else if (!value.loading && value.error.empty() && value.history) {
-    const auto message = value.history->error.empty()
-        ? labels("This repository has no commits.", "此仓库还没有提交。") : value.history->error;
+    auto message = value.history->error;
+    if (message.empty()) {
+      message = file.empty() ? labels("This repository has no commits.", "此仓库还没有提交。")
+                             : labels("No commits found for this path.", "未找到该路径的提交记录。");
+    }
     body = Text(StringVariant(message)).With(Padding(10.0F), Foreground(theme.colors.on_surface_variant));
   }
   return Column{
-      Column{std::move(toolbar), std::move(title)}.With(Padding(8.0F), Spacing(5.0F),
+      Column{std::move(toolbar), std::move(title),
+             file.empty() ? View{} : View(Text(file, TextRole::Label).LineLimit(2).Overflow(TextOverflow::Ellipsis)
+                 .With(Tooltip(file), Foreground(theme.colors.primary)))}.With(Padding(8.0F), Spacing(5.0F),
           CrossAlign(CrossAxisAlignment::Stretch)),
       Divider(),
       value.loading ? View(ProgressBar()) : View{},
       value.error.empty() ? View{} : View(Text(value.error).With(Padding(8.0F), Foreground(theme.colors.error))),
       std::move(body),
       value.history && value.history->truncated
-          ? View(Text(labels("Showing up to 200 commits", "最多显示 200 条提交"), TextRole::Label)
+          ? View(Text(labels("History truncated at the query limit", "已达查询上限，历史记录未全部显示"), TextRole::Label)
                 .With(Padding(8.0F), Foreground(theme.colors.on_surface_variant))) : View{},
       value.history && value.history->graph_truncated
           ? View(Text(labels("Some branch lines are hidden", "部分分支连线已省略"), TextRole::Label)
@@ -188,9 +194,10 @@ View HistoryPanel() {
       return Text(labels("Open a project in the editor to view its Git history.", "在编辑器中打开项目以查看 Git 历史。"))
           .With(Padding(10.0F), Foreground(UseTheme().colors.on_surface_variant));
     }
-    // Changing the project retires the previous State and TaskScope, including any in-flight history load.
-    const auto project_id = project.id;
-    return Scope(ProjectHistoryPanel, std::move(project)).Key(project_id);
+    // A change of project or file retires this query's state and task scope.
+    auto file = UseEnvironment<freeide::plugins::PanelFileContext>().relative_path;
+    const auto key = std::to_string(project.id.size()) + ":" + project.id + file;
+    return Scope(ProjectHistoryPanel, std::move(project), std::move(file)).Key(key);
   });
 }
 

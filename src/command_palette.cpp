@@ -102,10 +102,13 @@ std::optional<MatchRank> RankCommand(std::string_view query, const ShortcutComma
 }
 
 struct CommandResult {
-  const ShortcutCommand* command;
+  std::string id;
   std::string label;
   CommandState state;
   MatchRank rank;
+  const ShortcutCommand* builtin = nullptr;
+  std::function<void()> execute;
+  std::optional<KeyCombination> shortcut;
 };
 
 std::vector<CommandResult> FindCommands(std::string_view query, const CommandPaletteOptions& options,
@@ -122,8 +125,20 @@ std::vector<CommandResult> FindCommands(std::string_view query, const CommandPal
     if (rank) {
       const auto state = options.state(command);
       if (state.enabled || !normalized.empty()) {
-        results.push_back({&command, std::move(label), state, *rank});
+        results.push_back({std::string(command.id), std::move(label), state, *rank, &command, {}});
       }
+    }
+  }
+  for (const auto& action : options.actions) {
+    if (!action.enabled()) continue;
+    auto rank = normalized.empty() ? std::optional{MatchRank{}} : RankMatch(normalized, action.label);
+    if (!action.alias.empty()) {
+      const auto other = RankMatch(normalized, action.alias);
+      if (other && (!rank || *other < *rank)) rank = other;
+    }
+    if (rank) {
+      results.push_back({action.id, action.label, {true}, *rank, nullptr, action.execute,
+                         action.shortcut ? action.shortcut() : std::nullopt});
     }
   }
   std::stable_sort(results.begin(), results.end(), [](const auto& left, const auto& right) {
@@ -148,7 +163,7 @@ View CommandRow(const CommandResult& result, std::span<const KeyCombination> key
   const auto& colors = theme.colors;
   const auto& name = result.label;
   const auto shortcut = keys.empty() ? std::string{} : PreferredShortcutLabel(keys);
-  const auto id = "palette-" + std::string(result.command->id);
+  const auto id = "palette-" + result.id;
   View status;
   if (!result.state.enabled) {
     status = Text(l10n::unavailable_here, TextRole::Label)
@@ -187,7 +202,7 @@ View CommandPalette(DialogContext context, CommandPaletteOptions options) {
   const auto& colors = theme.colors;
   const bool compact = UseViewportClass() == ViewportClass::Compact;
   const auto search = UseState(TextEditingValue{});
-  const auto selected = UseState(std::string_view{});
+  const auto selected = UseState(std::string{});
   const auto scroll = UseScrollController();
   const auto completion = UseState(std::make_shared<std::function<void()>>()).Get();
   // Let the dialog finish restoring focus before requesting a new target or opening another layer.
@@ -207,14 +222,14 @@ View CommandPalette(DialogContext context, CommandPaletteOptions options) {
   configuration.locale = UseEnvironment<Locale>();
   const auto results = FindCommands(query, options, *resources, configuration);
   const auto current = std::ranges::find_if(results, [id = selected.Get()](const auto& result) {
-    return result.command->id == id;
+    return result.id == id;
   });
   const std::size_t index = current == results.end() ? 0 : static_cast<std::size_t>(current - results.begin());
-  const auto invoke = [search, completion, context, run = options.invoke](const ShortcutCommand& command) {
-    if (search->composition || *completion) {
+  const auto invoke = [search, completion, context, run = options.invoke](const CommandResult& result) {
+    if (search->composition || *completion || !result.state.enabled) {
       return;
     }
-    auto after_dismiss = run(command);
+    auto after_dismiss = result.builtin ? run(*result.builtin) : result.execute;
     if (after_dismiss && context.Dismiss()) {
       *completion = std::move(after_dismiss);
     }
@@ -231,7 +246,7 @@ View CommandPalette(DialogContext context, CommandPaletteOptions options) {
     }
     if (event.key == Key::Enter) {
       if (!event.repeat && results[index].state.enabled) {
-        invoke(*results[index].command);
+        invoke(results[index]);
       }
       return true;
     }
@@ -240,7 +255,7 @@ View CommandPalette(DialogContext context, CommandPaletteOptions options) {
          next >= 0 && next < static_cast<std::ptrdiff_t>(results.size()); next += step) {
       const auto& result = results[static_cast<std::size_t>(next)];
       if (result.state.enabled) {
-        selected = result.command->id;
+        selected = result.id;
         RevealResult(scroll, static_cast<std::size_t>(next), row_height);
         break;
       }
@@ -262,7 +277,7 @@ View CommandPalette(DialogContext context, CommandPaletteOptions options) {
       .InputConfiguration({.action = TextInputAction::Search, .autocorrect = false})
       .OnChanged([search, selected, scroll](const TextEditingValue& value) {
         if (search->text != value.text) {
-          selected = std::string_view{};
+          selected = std::string{};
           scroll.ScrollTo(0.0F);
         }
         search = value;
@@ -286,8 +301,10 @@ View CommandPalette(DialogContext context, CommandPaletteOptions options) {
   Views rows;
   for (std::size_t i = 0; i < results.size(); ++i) {
     const auto& result = results[i];
-    rows.Add(CommandRow(result, EffectiveShortcuts(overrides, *result.command), i == index, row_height, theme,
-                        [invoke, command = result.command] { invoke(*command); }));
+    auto keys = result.builtin ? EffectiveShortcuts(overrides, *result.builtin) : std::span<const KeyCombination>{};
+    if (result.shortcut) keys = std::span<const KeyCombination>(&*result.shortcut, 1);
+    rows.Add(CommandRow(result, keys, i == index, row_height, theme,
+                        [invoke, result] { invoke(result); }));
   }
   if (results.empty()) {
     rows.Add(Text(l10n::no_matching_commands, TextRole::Label)

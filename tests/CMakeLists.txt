@@ -5,6 +5,11 @@ target_compile_features(folio_cli_tests PRIVATE cxx_std_20)
 add_test(NAME folio.cli COMMAND folio_cli_tests)
 
 if (TARGET HuxerUI::testing)
+    add_executable(folio_codeeditor_caret_tests codeeditor_caret.cpp)
+    huxerui_use_library(folio_codeeditor_caret_tests TARGET HuxerUI::CodeEditor PATH "${freeide_codeeditor_source_dir}")
+    target_link_libraries(folio_codeeditor_caret_tests PRIVATE HuxerUI::testing)
+    add_test(NAME folio.codeeditor_caret COMMAND folio_codeeditor_caret_tests)
+
     add_executable(folio_appearance_tests folio_appearance.cpp
         ../src/appearance.cpp
         ../src/labels.cpp

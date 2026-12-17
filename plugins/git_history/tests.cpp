@@ -85,6 +85,30 @@ public:
         tree_.reset(raw_tree);
     }
 
+    struct File {
+        const char* path;
+        std::string_view content;
+        git_filemode_t mode = GIT_FILEMODE_BLOB;
+    };
+
+    void files(std::initializer_list<File> files) {
+        git_index* raw_index = nullptr;
+        check(git_index_new(&raw_index));
+        const GitPtr<git_index, git_index_free> index(raw_index, git_index_free);
+        for (const auto& file : files) {
+            git_index_entry entry{};
+            entry.path = file.path;
+            entry.mode = file.mode;
+            check(git_blob_create_from_buffer(&entry.id, repo_.get(), file.content.data(), file.content.size()));
+            check(git_index_add(index.get(), &entry));
+        }
+        git_oid id{};
+        check(git_index_write_tree_to(&id, index.get(), repo_.get()));
+        git_tree* raw = nullptr;
+        check(git_tree_lookup(&raw, repo_.get(), &id));
+        tree_.reset(raw);
+    }
+
     git_oid commit(const char* message, git_time_t time, const std::vector<git_oid>& parents = {}) {
         std::vector<GitPtr<git_commit, git_commit_free>> owned_parents;
         std::vector<const git_commit*> parent_ptrs;
@@ -329,6 +353,80 @@ void test_display_limits(const fs::path& path) {
             "Long commit message should end with a truncation marker");
 }
 
+void test_file_history(const fs::path& path) {
+    Fixture fixture(path);
+    constexpr auto file = "src/文件[1].txt";
+    const auto unborn = load_file(path, file);
+    require(unborn.error.empty() && unborn.rows.empty() && !unborn.empty_reason.empty(), "Unborn file history");
+    fixture.files({{file, "one"}, {"other/文件[1].txt", "other"}});
+    const auto added = fixture.commit("Add", 100);
+    fixture.files({{file, "one"}, {"src/文件1.txt", "sibling"}});
+    const auto unrelated = fixture.commit("Other files only", 200, {added});
+    fixture.files({{file, "two"}});
+    const auto modified = fixture.commit("Modify", 300, {unrelated});
+    fixture.files({{file, "two", GIT_FILEMODE_BLOB_EXECUTABLE}});
+    const auto mode = fixture.commit("Change mode only", 400, {modified});
+    fixture.files({{"src/new.txt", "two", GIT_FILEMODE_BLOB_EXECUTABLE}});
+    const auto moved = fixture.commit("Rename", 500, {mode});
+    fixture.files({{"src/new.txt", "three"}});
+    const auto tip = fixture.commit("Change new name", 600, {moved});
+    fixture.reference("refs/heads/main", tip);
+    fixture.reference("refs/remotes/origin/previous", mode);
+
+    const auto history = load_file(path, file);
+    require(history.error.empty(), history.error);
+    require(history.rows.size() == 4 && history.rows[0].id == to_hex(moved) &&
+            history.rows[1].id == to_hex(mode) && history.rows[2].id == to_hex(modified) &&
+            history.rows[3].id == to_hex(added), "Fixed-path history must include deletion, mode, edit and add");
+    require(history.head_branch == "main" && !has_ref(history.rows[0], "HEAD", RefKind::Head) &&
+            has_ref(history.rows[1], "origin/previous", RefKind::Remote), "Do not move refs to filtered rows");
+    require(history.lane_count == 1 && !history.graph_truncated, "Filtered history should have one lane");
+    verify_graph(history, {});
+    const auto renamed = load_file(path, "src/new.txt");
+    require(renamed.rows.size() == 2 && renamed.rows.back().id == to_hex(moved), "Do not follow renames");
+    const auto bounded = load_file(path / ".git", file, 2);
+    require(bounded.rows.size() == 2 && bounded.truncated && bounded.rows.front().id == to_hex(moved),
+            "Only matching commits count towards the limit");
+    require(!load_file(path, file, 4).truncated, "An exact limit does not truncate");
+    const auto zero = load_file(path, file, 0);
+    require(zero.rows.empty() && zero.truncated && !zero.empty_reason.empty(), "Zero file history limit");
+    for (const auto* name : {"src", "SRC/文件[1].txt", "src/*.txt", "missing.txt"}) {
+        const auto missing = load_file(path, name);
+        require(missing.error.empty() && missing.rows.empty() && !missing.truncated && !missing.empty_reason.empty(),
+                "Directories, globs and case variants must not match");
+    }
+    for (const auto* name : {"", ".", "..", "a//b", "a/./b", "a/../b", "/abs", "C:/file", "C:file", "a/", "a\\b",
+                             "\xc0\xaf", "a/\xf0\x90", "\xed\xa0\x80"}) {
+        require(!load_file(path, name).error.empty(), "Invalid path was accepted");
+    }
+    require(!load_file(path, std::string_view("a\0b", 3)).error.empty(), "Embedded NUL truncated the path");
+    require(load(path).rows.size() == 6, "A file query must not affect full history");
+}
+
+void test_file_merges(const fs::path& path) {
+    Fixture fixture(path, true);
+    const auto root = fixture.commit("Empty", 100);
+    fixture.files({{"a", "left"}});
+    const auto left = fixture.commit("Add left", 200, {root});
+    fixture.files({{"a", "right"}});
+    const auto right = fixture.commit("Add right", 300, {root});
+    fixture.files({{"a", "left"}});
+    const auto merge = fixture.commit("Keep first parent", 400, {left, right});
+    const auto same = fixture.commit("Same on both sides", 500, {merge, left});
+    fixture.files({});
+    const auto deleted = fixture.commit("Delete", 600, {same});
+    fixture.reference("refs/heads/main", deleted);
+    fixture.files({{"a", "remote only"}});
+    const auto remote = fixture.commit("Remote only", 700, {root});
+    fixture.reference("refs/remotes/origin/other", remote);
+
+    const auto history = load_file(path, "a");
+    require(history.error.empty(), history.error);
+    require(history.rows.size() == 5, "Skip empty root and merges with identical path state in all parents");
+    for (const auto& id : {left, right, merge, deleted, remote}) (void)row_index(history, id);
+    verify_graph(history, {});
+}
+
 } // namespace
 
 int main() {
@@ -340,6 +438,8 @@ int main() {
 
         const GitRuntime git;
         test_history(temp.path / fs::path(u8"history-路径"));
+        test_file_history(temp.path / "files");
+        test_file_merges(temp.path / "merges.git");
         test_bare_and_shallow(temp.path / "shallow.git");
         test_packed_bare(temp.path / "pack-source", temp.path / "packed.git");
         test_display_limits(temp.path / "octopus.git");

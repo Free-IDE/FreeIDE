@@ -8,6 +8,7 @@
 #include <vector>
 #include <utility>
 
+#include <freeide_command.h>
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #endif
@@ -15,7 +16,9 @@
     (defined(__APPLE__) && !TARGET_OS_IPHONE)
 #define FREEIDE_HAS_DESKTOP_PLUGINS 1
 #include <freeide_editor.h>
+#include <freeide_editor_provider.h>
 #include <freeide_settings_page.h>
+#include "shortcuts.h"
 #endif
 
 #include <freeide_icon_theme.h>
@@ -33,17 +36,57 @@ struct FilePluginRule {
   std::string icon;
 };
 
+struct PanelFileCommand {
+  std::string title;
+  std::string title_zh;
+
+  const std::string& Label(bool chinese) const { return chinese && !title_zh.empty() ? title_zh : title; }
+};
+
 struct SidePanelInfo {
   std::string id; // Package ID + ":" + manifest panel ID.
   std::string title;
   freeide::plugins::SidePanelSide side;
   std::string icon;
+  std::optional<PanelFileCommand> file_command;
 };
 
 using SidePanelHandle = huxerui::pluginkit::ExtensionHandle<freeide::plugins::SidePanel>;
 
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
+struct PluginCommandInfo {
+  std::string id;
+  std::string title;
+  std::string title_zh;
+  bool requires_file;
+  std::vector<freeide::plugins::CommandOrigin> placements;
+  std::optional<KeyCombination> shortcut;
+};
+
+// Rebuild from the enabled catalog. A suggestion never replaces a host binding
+// or wins a tie by registration order.
+class SuggestedShortcuts {
+public:
+  void Add(KeyCombination keys, const std::string& id);
+  std::string Owner(KeyCombination keys, const ResolvedShortcuts& host) const;
+
+private:
+  struct Binding {
+    KeyCombination keys;
+    std::string id;
+  };
+  std::vector<Binding> bindings_;
+};
+
 using EditorHandle = huxerui::pluginkit::ExtensionHandle<freeide::plugins::EditorExtension>;
+using EditorProviderHandle = huxerui::pluginkit::ExtensionHandle<freeide::plugins::EditorProvider>;
+
+struct EditorProviderInfo {
+  std::string id;
+  std::string title;
+  std::vector<std::string> suffixes;
+};
+
 using SettingsPageHandle = huxerui::pluginkit::ExtensionHandle<freeide::plugins::SettingsPage>;
 
 struct PluginSettingsPageInfo {
@@ -77,6 +120,16 @@ public:
   std::shared_ptr<SidePanelHandle> CreateSidePanel(std::string_view id);
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
   const std::vector<PluginSettingsPageInfo>& SettingsPages() const;
+  std::vector<PluginCommandInfo> CommandsFor(freeide::plugins::CommandOrigin origin, bool file) const;
+  std::optional<KeyCombination> ShortcutFor(std::string_view id, const ResolvedShortcuts& host) const;
+  std::string ShortcutOwner(KeyCombination keys, const ResolvedShortcuts& host) const;
+  freeide::plugins::CommandResult ExecuteCommand(const freeide::plugins::CommandRequest& request,
+                                                  std::uint64_t expected_revision);
+
+  std::vector<EditorProviderInfo> ProvidersFor(std::string_view filename) const;
+  std::shared_ptr<EditorProviderHandle> CreateProvider(std::string_view id, std::string_view filename,
+                                                       std::uint64_t expected_revision);
+
   // Keep these handles alive until editor detach or settings view/callback teardown completes.
   std::vector<std::pair<std::string, std::shared_ptr<EditorHandle>>> CreateEditorExtensions();
   std::shared_ptr<SettingsPageHandle> CreateSettingsPage(std::string_view id);
@@ -96,6 +149,17 @@ private:
   std::map<std::string, huxerui::pluginkit::ExtensionInfo, std::less<>> side_panel_factories_;
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
   std::vector<huxerui::pluginkit::ExtensionInfo> editor_factories_;
+  struct CommandEntry {
+    PluginCommandInfo info;
+    huxerui::pluginkit::ExtensionInfo factory;
+  };
+  std::map<std::string, CommandEntry, std::less<>> commands_;
+  SuggestedShortcuts suggested_keys_;
+  struct ProviderEntry {
+    EditorProviderInfo info;
+    huxerui::pluginkit::ExtensionInfo factory;
+  };
+  std::map<std::string, ProviderEntry, std::less<>> providers_;
   std::vector<PluginSettingsPageInfo> settings_pages_;
   std::map<std::string, huxerui::pluginkit::ExtensionInfo, std::less<>> settings_page_factories_;
 #endif

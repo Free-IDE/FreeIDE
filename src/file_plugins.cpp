@@ -27,25 +27,34 @@ std::string LowerAscii(std::string_view value) {
   return result;
 }
 
-FilePluginRule ReadRule(const hpk::ExtensionInfo& extension) {
-  const auto metadata = nlohmann::json::parse(extension.metadata_json.value_or("{}"));
-  FilePluginRule rule{extension, metadata.at("suffixes").get<std::vector<std::string>>(),
-                      metadata.value("icon", "")};
-  if (rule.suffixes.empty() || rule.suffixes.size() > 64) {
-    throw std::invalid_argument("Declare between 1 and 64 file suffixes per handler.");
+std::vector<std::string> ReadSuffixes(const nlohmann::json& metadata) {
+  auto suffixes = metadata.at("suffixes").get<std::vector<std::string>>();
+  if (suffixes.empty() || suffixes.size() > 64) {
+    throw std::invalid_argument("Declare between 1 and 64 file suffixes.");
   }
-  for (auto& suffix : rule.suffixes) {
+  for (auto& suffix : suffixes) {
     suffix = LowerAscii(suffix);
     if (suffix.size() < 2 || suffix.size() > 64 || suffix.front() != '.' ||
         suffix.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789._-", 1) != std::string::npos) {
       throw std::invalid_argument("Invalid file suffix in plugin metadata: " + suffix);
     }
   }
+  return suffixes;
+}
+
+FilePluginRule ReadRule(const hpk::ExtensionInfo& extension) {
+  const auto metadata = nlohmann::json::parse(extension.metadata_json.value_or("{}"));
+  FilePluginRule rule{extension, ReadSuffixes(metadata), metadata.value("icon", "")};
   if (rule.icon != "" && rule.icon != "text" && rule.icon != "code" && rule.icon != "image" &&
       rule.icon != "archive" && rule.icon != "data") {
     throw std::invalid_argument("Unknown file icon category: " + rule.icon);
   }
   return rule;
+}
+
+bool IsMetadataText(std::string_view text, std::size_t max_size) {
+  return text.size() <= max_size && text.find_first_not_of(' ') != std::string_view::npos &&
+      std::ranges::none_of(text, [](unsigned char c) { return c < 0x20 || c == 0x7f; });
 }
 
 SidePanelInfo ReadSidePanel(const hpk::ExtensionInfo& extension) {
@@ -57,8 +66,7 @@ SidePanelInfo ReadSidePanel(const hpk::ExtensionInfo& extension) {
   if (!freeide::plugins::detail::IsIdentity(id)) {
     throw std::invalid_argument("A side panel needs a valid id containing lowercase ASCII letters, digits, '.', '_' or '-'.");
   }
-  if (title.size() > 128 || title.find_first_not_of(' ') == std::string::npos ||
-      std::ranges::any_of(title, [](unsigned char c) { return c < 0x20 || c == 0x7f; })) {
+  if (!IsMetadataText(title, 128)) {
     throw std::invalid_argument("A side panel needs a single-line title of at most 128 UTF-8 bytes.");
   }
   if (side != "left" && side != "right" && side != "bottom") {
@@ -70,13 +78,94 @@ SidePanelInfo ReadSidePanel(const hpk::ExtensionInfo& extension) {
   auto position = SidePanelSide::Bottom;
   if (side == "left") position = SidePanelSide::Left;
   if (side == "right") position = SidePanelSide::Right;
-  return {extension.PluginId() + ':' + id, title, position, icon};
+  SidePanelInfo panel{extension.PluginId() + ':' + id, title, position, icon, std::nullopt};
+  if (const auto command = metadata.find("fileCommand"); command != metadata.end()) {
+    if (!command->is_object()) throw std::invalid_argument("A panel fileCommand must be an object.");
+    PanelFileCommand value{command->value("title", std::string{}), command->value("titleZh", std::string{})};
+    if (!IsMetadataText(value.title, 128) ||
+        (command->contains("titleZh") && !IsMetadataText(value.title_zh, 128))) {
+      throw std::invalid_argument("A panel fileCommand requires single-line titles of 1 to 128 UTF-8 bytes.");
+    }
+    panel.file_command = std::move(value);
+  }
+  return panel;
 }
 
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
-bool IsMetadataText(std::string_view text, std::size_t max_size) {
-  return text.size() <= max_size && text.find_first_not_of(' ') != std::string_view::npos &&
-      std::ranges::none_of(text, [](unsigned char c) { return c < 0x20 || c == 0x7f; });
+using freeide::plugins::CommandOrigin;
+using freeide::plugins::CommandOutcome;
+
+PluginCommandInfo ReadCommand(const hpk::ExtensionInfo& extension) {
+  const auto metadata = nlohmann::json::parse(extension.metadata_json.value_or("{}"));
+  const auto id = metadata.value("id", std::string{});
+  const auto title = metadata.value("title", std::string{});
+  const auto title_zh = metadata.value("titleZh", std::string{});
+  const auto target = metadata.value("target", std::string{});
+  if (!freeide::plugins::detail::IsIdentity(id) || !IsMetadataText(title, 128) ||
+      (metadata.contains("titleZh") && !IsMetadataText(title_zh, 128))) {
+    throw std::invalid_argument("A command needs a valid id and single-line titles of 1 to 128 bytes.");
+  }
+  if (target != "window" && target != "file") {
+    throw std::invalid_argument("Command target must be window or file.");
+  }
+  PluginCommandInfo info{extension.PluginId() + ':' + id, title, title_zh, target == "file", {}};
+  const auto& slots = metadata.at("placements");
+  if (!slots.is_array() || slots.empty() || slots.size() > 4) {
+    throw std::invalid_argument("Declare one to four command placements.");
+  }
+  for (const auto& slot : slots) {
+    CommandOrigin origin;
+    if (slot == "palette") origin = CommandOrigin::Palette;
+    else if (slot == "menu.file") origin = CommandOrigin::FileMenu;
+    else if (info.requires_file && slot == "tree.context") origin = CommandOrigin::Tree;
+    else if (info.requires_file && slot == "tab.context") origin = CommandOrigin::Tab;
+    else throw std::invalid_argument("Unsupported command placement for this target.");
+    if (std::ranges::find(info.placements, origin) != info.placements.end()) {
+      throw std::invalid_argument("Duplicate command placement: " + id);
+    }
+    info.placements.push_back(origin);
+  }
+  if (const auto shortcut = metadata.find("shortcut"); shortcut != metadata.end()) {
+    if (std::ranges::find(info.placements, CommandOrigin::Palette) == info.placements.end()) {
+      throw std::invalid_argument("A command shortcut requires a palette placement.");
+    }
+    if (!shortcut->is_string() || shortcut->get_ref<const std::string&>().size() > 48) {
+      throw std::invalid_argument("A command shortcut must be a single key combination.");
+    }
+    const auto keys = ParseShortcutKeys(shortcut->get_ref<const std::string&>());
+    if (!keys || keys->size() != 1 || !ShortcutRecordingError(keys->front()).empty()) {
+      throw std::invalid_argument("Invalid command shortcut: " + id);
+    }
+    const auto key = keys->front().key;
+    if (key == huxerui::Key::Z || key == huxerui::Key::Y || key == huxerui::Key::R) {
+      throw std::invalid_argument("Undo and redo keys are reserved for the editor.");
+    }
+    info.shortcut = keys->front();
+  }
+  return info;
+}
+
+bool MatchesCommand(const PluginCommandInfo& info, CommandOrigin origin, bool file) {
+  return info.requires_file == file && std::ranges::find(info.placements, origin) != info.placements.end();
+}
+
+EditorProviderInfo ReadProvider(const hpk::ExtensionInfo& extension) {
+  const auto metadata = nlohmann::json::parse(extension.metadata_json.value_or("{}"));
+  const auto id = metadata.value("id", std::string{});
+  const auto title = metadata.value("title", std::string{});
+  if (!freeide::plugins::detail::IsIdentity(id) || !IsMetadataText(title, 128)) {
+    throw std::invalid_argument("An editor provider needs a valid id and a single-line title of 1 to 128 UTF-8 bytes.");
+  }
+  if (metadata.value("input", "") != "text" || metadata.value("mode", "") != "read-only" ||
+      metadata.at("placements") != nlohmann::json::array({"beside"})) {
+    throw std::invalid_argument("Editor provider v1 supports only read-only text beside the source editor.");
+  }
+  auto suffixes = ReadSuffixes(metadata);
+  std::ranges::sort(suffixes);
+  if (std::ranges::adjacent_find(suffixes) != suffixes.end() || std::ranges::any_of(suffixes, [](const auto& suffix) {
+        return suffix.ends_with('.') || suffix.find("..") != suffix.npos;
+      })) throw std::invalid_argument("Editor provider suffixes must be distinct and contain no empty components.");
+  return {extension.PluginId() + ':' + id, title, std::move(suffixes)};
 }
 
 PluginSettingsPageInfo ReadSettingsPage(const hpk::ExtensionInfo& extension) {
@@ -99,7 +188,7 @@ PluginSettingsPageInfo ReadSettingsPage(const hpk::ExtensionInfo& extension) {
 }
 #endif
 
-std::size_t MatchLength(const FilePluginRule& rule, std::string_view name) {
+std::size_t MatchLength(const auto& rule, std::string_view name) {
   std::size_t length = 0;
   for (const auto& suffix : rule.suffixes) {
     if (name.ends_with(suffix)) length = std::max(length, suffix.size());
@@ -129,6 +218,8 @@ void RegisterFilePluginContracts(hpk::PluginManager& manager) {
   manager.RegisterExtensionPoint(freeide::plugins::SidePanels);
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
   manager.RegisterExtensionPoint(freeide::plugins::EditorExtensions);
+  manager.RegisterExtensionPoint(freeide::plugins::Commands);
+  manager.RegisterExtensionPoint(freeide::plugins::EditorProviders);
   manager.RegisterExtensionPoint(freeide::plugins::SettingsPages);
 #endif
 }
@@ -141,6 +232,8 @@ void ValidateFilePlugin(const hpk::PackageInfo& package) {
   std::set<std::string> panel_ids;
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
   std::set<std::string> settings_ids;
+  std::set<std::string> provider_ids;
+  std::set<std::string> command_ids;
 #endif
   for (const auto& extension : package.extensions) {
     if (extension.Point() == FileHandlers.id) {
@@ -153,6 +246,16 @@ void ValidateFilePlugin(const hpk::PackageInfo& package) {
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
     } else if (extension.Point() == freeide::plugins::EditorExtensions.id) {
       // Editor extensions need no metadata; each factory creates one instance per editor mount.
+    } else if (extension.Point() == freeide::plugins::Commands.id) {
+      const auto info = ReadCommand(extension);
+      if (!command_ids.insert(info.id).second) {
+        throw std::invalid_argument("Duplicate command id: " + info.id);
+      }
+    } else if (extension.Point() == freeide::plugins::EditorProviders.id) {
+      const auto provider = ReadProvider(extension);
+      if (!provider_ids.insert(provider.id).second) {
+        throw std::invalid_argument("Duplicate editor provider id: " + provider.id);
+      }
     } else if (extension.Point() == freeide::plugins::SettingsPages.id) {
       const auto page = ReadSettingsPage(extension);
       if (!settings_ids.insert(page.id).second) {
@@ -263,6 +366,35 @@ void FilePlugins::Refresh() {
   std::ranges::stable_sort(editors, {}, [](const auto& extension) { return extension.PluginId(); });
   editor_factories_ = std::move(editors);
 
+  decltype(commands_) commands;
+  for (const auto& extension : manager.ListExtensions(freeide::plugins::Commands)) {
+    try {
+      auto info = ReadCommand(extension);
+      const auto id = info.id;
+      if (!commands.try_emplace(id, CommandEntry{std::move(info), extension}).second) {
+        throw std::invalid_argument("Duplicate command id: " + id);
+      }
+    } catch (const std::exception& error) { startup_error = extension.PluginId() + ": " + error.what(); }
+  }
+  SuggestedShortcuts suggestions;
+  for (const auto& [id, entry] : commands) {
+    if (entry.info.shortcut) suggestions.Add(*entry.info.shortcut, id);
+  }
+  commands_ = std::move(commands);
+  suggested_keys_ = std::move(suggestions);
+
+  decltype(providers_) providers;
+  for (const auto& extension : manager.ListExtensions(freeide::plugins::EditorProviders)) {
+    try {
+      auto info = ReadProvider(extension);
+      const auto id = info.id;
+      if (!providers.try_emplace(id, ProviderEntry{std::move(info), extension}).second) {
+        throw std::invalid_argument("Duplicate editor provider id: " + id);
+      }
+    } catch (const std::exception& error) { startup_error = extension.PluginId() + ": " + error.what(); }
+  }
+  providers_ = std::move(providers);
+
   std::vector<PluginSettingsPageInfo> pages;
   decltype(settings_page_factories_) page_factories;
   for (const auto& extension : manager.ListExtensions(freeide::plugins::SettingsPages)) {
@@ -343,6 +475,98 @@ std::shared_ptr<SidePanelHandle> FilePlugins::CreateSidePanel(std::string_view i
 }
 
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
+std::vector<PluginCommandInfo> FilePlugins::CommandsFor(CommandOrigin origin, bool file) const {
+  (void)revision.Get();
+  std::vector<PluginCommandInfo> result;
+  if (!CanCreateExtensions()) return result;
+  for (const auto& [id, entry] : commands_) {
+    if (MatchesCommand(entry.info, origin, file)) result.push_back(entry.info);
+  }
+  return result;
+}
+
+void SuggestedShortcuts::Add(KeyCombination keys, const std::string& id) {
+  const auto existing = std::ranges::find(bindings_, keys, &Binding::keys);
+  if (existing == bindings_.end()) bindings_.push_back({keys, id});
+  else if (existing->id != id) existing->id.clear(); // Preserve ambiguity for subsequent claims.
+}
+
+std::string SuggestedShortcuts::Owner(KeyCombination keys, const ResolvedShortcuts& host) const {
+  const auto found = std::ranges::find(bindings_, keys, &Binding::keys);
+  if (found == bindings_.end() || found->id.empty()) return {};
+  if (std::ranges::find(host.window, keys, &WindowKeyBinding::keys) != host.window.end()) return {};
+  return found->id;
+}
+
+std::string FilePlugins::ShortcutOwner(KeyCombination keys, const ResolvedShortcuts& host) const {
+  (void)revision.Get();
+  return CanCreateExtensions() ? suggested_keys_.Owner(keys, host) : std::string{};
+}
+
+std::optional<KeyCombination> FilePlugins::ShortcutFor(std::string_view id, const ResolvedShortcuts& host) const {
+  (void)revision.Get();
+  const auto entry = commands_.find(id);
+  if (entry == commands_.end()) return {};
+  const auto& shortcut = entry->second.info.shortcut;
+  if (!shortcut || ShortcutOwner(*shortcut, host) != id) return {};
+  return shortcut;
+}
+
+freeide::plugins::CommandResult FilePlugins::ExecuteCommand(const freeide::plugins::CommandRequest& request,
+                                                            std::uint64_t expected_revision) {
+  const freeide::plugins::CommandResult unavailable{CommandOutcome::Unavailable, {}};
+  if (!CanCreateExtensions() || expected_revision != revision.Get() || request.window_id.empty()) return unavailable;
+  const auto it = commands_.find(request.id);
+  const bool file = !request.relative_path.empty();
+  if (it == commands_.end() || !MatchesCommand(it->second.info, request.origin, file) ||
+      (file ? request.project.id.empty() : request.project != freeide::plugins::ProjectContext{})) return unavailable;
+
+  // Copy before crossing into native code: callbacks can synchronously refresh
+  // the catalog. Track the handle for the full lifetime of the invocation.
+  const auto extension = it->second.factory;
+  try {
+    using Handle = hpk::ExtensionHandle<freeide::plugins::CommandProvider>;
+    auto handle = std::make_shared<Handle>(manager.CreateExtension(freeide::plugins::Commands, extension));
+    auto& handles = extension_handles_[extension.PluginId()];
+    std::erase_if(handles, [](const auto& weak) { return weak.expired(); });
+    handles.emplace_back(handle);
+    if (!CanCreateExtensions() || expected_revision != revision.Get()) return unavailable;
+    auto result = (*handle)->Execute(request);
+    if (!result.message.empty() && !IsMetadataText(result.message, 512)) result.message.clear();
+    return result;
+  } catch (...) {
+    return {CommandOutcome::Failed, {}};
+  }
+}
+
+std::vector<EditorProviderInfo> FilePlugins::ProvidersFor(std::string_view filename) const {
+  (void)revision.Get();
+  if (!CanCreateExtensions()) return {};
+  const auto lower = LowerAscii(filename);
+  std::vector<EditorProviderInfo> matches;
+  for (const auto& [id, entry] : providers_) {
+    if (MatchLength(entry.info, lower)) matches.push_back(entry.info);
+  }
+  // providers_ is ordered by stable qualified ID, including when suffix lengths tie.
+  std::stable_sort(matches.begin(), matches.end(), [&](const auto& a, const auto& b) {
+    return MatchLength(a, lower) > MatchLength(b, lower);
+  });
+  return matches;
+}
+
+std::shared_ptr<EditorProviderHandle> FilePlugins::CreateProvider(std::string_view id, std::string_view filename,
+                                                                std::uint64_t expected_revision) {
+  if (!CanCreateExtensions() || revision.Get() != expected_revision) return {};
+  const auto found = providers_.find(id);
+  if (found == providers_.end() || !MatchLength(found->second.info, LowerAscii(filename))) return {};
+  const auto& extension = found->second.factory;
+  auto& handles = extension_handles_[extension.PluginId()];
+  std::erase_if(handles, [](const auto& handle) { return handle.expired(); });
+  auto handle = std::make_shared<EditorProviderHandle>(manager.CreateExtension(freeide::plugins::EditorProviders, extension));
+  handles.emplace_back(handle);
+  return handle;
+}
+
 const std::vector<PluginSettingsPageInfo>& FilePlugins::SettingsPages() const {
   (void)revision.Get();
   return settings_pages_;

@@ -22,6 +22,8 @@ struct EditorRange {
     bool operator==(const EditorRange&) const = default;
 };
 
+enum class EditorCaretShape { Bar, Block, Underline };
+
 // UI-thread-only host facade. Retaining this object never pins an editor mount or plugin.
 // After detachment all queries are inert and edits return false.
 class EditorSession {
@@ -47,6 +49,9 @@ public:
     virtual bool SetTextInputEnabled(bool enabled) = 0;
     virtual bool PublishStatus(StatusItem item) = 0;
     virtual bool RemoveStatus(std::string_view id) = 0;
+    // Sets the caret for this editor only. The host releases the override on
+    // detach; if multiple extensions set it, the most recent active override wins.
+    virtual bool SetCaretShape(EditorCaretShape shape) = 0;
 };
 
 // One instance per editor mount, not per process. Handles and callbacks stay pinned
@@ -65,10 +70,9 @@ inline constexpr huxerui::pluginkit::ExtensionPoint<EditorExtension> EditorExten
 
 namespace huxerui::pluginkit {
 template<> struct Contract<freeide::plugins::EditorExtension> {
-    // v3 appends popup actions to StatusItem, changing the layout passed through
-    // EditorSession. v2 binaries must be rebuilt; old source aggregates still work.
-    static constexpr ContractInfo Info{"freeide.editor-extension", 3,
-        "4fae45dfe13c6d5bef1781df4d98dff66714969dab0832f16ae439899257930e"};
+    // v4 adds a caret shape setter to EditorSession. Rebuild earlier binaries.
+    static constexpr ContractInfo Info{"freeide.editor-extension", 4,
+        "614dbd6d9ffe0cd9f60ce2e38114fc17c55f65b067ebe16f48a257d4c592dd5b"};
 };
 static_assert(freeide::plugins::detail::ValidContract(freeide::plugins::EditorExtensions.id,
     Contract<freeide::plugins::EditorExtension>::Info));

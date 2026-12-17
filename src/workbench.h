@@ -39,6 +39,7 @@ struct SourceEditorOptions {
   bool read_only;
   std::function<void(std::string)> changed;
   std::shared_ptr<EditorStatusSource> status_source;
+  std::function<bool(const huxerui::KeyEvent&)> command_shortcut;
 };
 
 huxerui::View SourceEditorPane(huxerui::codeeditor::EditorController editor, SourceEditorOptions options);

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace git_history {
@@ -55,5 +56,14 @@ struct History {
 // stable along a lane and can be mapped into a UI palette. graph_truncated
 // signals omitted edges when the graph exceeds the display bounds.
 History load(const std::filesystem::path& path, std::size_t limit = 200);
+
+// Same refs as load(), but a single-lane, edgeless list in revwalk time order.
+// Use a literal UTF-8 path relative to the repository root with '/' separators.
+// No rename following: a move is a deletion at the old path and an addition at
+// the new one. A merge appears once if the entry differs from any parent.
+// The limit counts matches. truncated also signals a bounded search that did
+// not reach the end (at most 20,000 commit/parent entry comparisons per query).
+History load_file(const std::filesystem::path& repository, std::string_view relative_path,
+                  std::size_t limit = 200);
 
 } // namespace git_history

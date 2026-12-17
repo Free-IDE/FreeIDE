@@ -6,9 +6,11 @@
 namespace folio {
 
 // Environment nodes are transparent and cannot carry layout modifiers.
-inline huxerui::View ProjectPanelBody(freeide::plugins::ProjectContext project, huxerui::View body) {
+inline huxerui::View ProjectPanelBody(freeide::plugins::ProjectContext project, huxerui::View body,
+                                      freeide::plugins::PanelFileContext file = {}) {
   using namespace huxerui;
-  return Column{ProvideEnvironment(std::move(project), std::move(body).With(Grow()))}
+  auto content = ProvideEnvironment(std::move(file), std::move(body).With(Grow()));
+  return Column{ProvideEnvironment(std::move(project), std::move(content))}
       .With(Grow(), ClipChildren(), CrossAlign(CrossAxisAlignment::Stretch));
 }
 

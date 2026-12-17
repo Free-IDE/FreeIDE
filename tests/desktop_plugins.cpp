@@ -14,9 +14,13 @@
 #include <thread>
 
 #include "../src/editor_plugins.h"
+#include "../src/panel_file_targets.h"
 #include "../src/settings.h"
 #include "../src/workbench.h"
+#include "../src/workspace_store.h"
 #include "folio_test_resources.h"
+
+huxerui::View App();
 
 namespace {
 using namespace huxerui;
@@ -79,14 +83,74 @@ void PreparePackage(const File& directory, bool invalid_metadata = false) {
               {"id", "preferences"}, {"title", invalid_metadata ? "Invalid\nTitle" : "Native editor preferences"},
               {"keywords", {"modal", "typing"}}}}},
           {{"point", "freeide.side-panels"}, {"metadata", {
-              {"id", "bottom"}, {"title", "Native bottom panel"}, {"side", "bottom"}}}}}},
+              {"id", "bottom"}, {"title", "Native bottom panel"}, {"side", "bottom"},
+              {"fileCommand", {{"title", "Inspect project file"}, {"titleZh", "查看项目文件"}}}}}},
+          {{"point", "freeide.editor-providers"}, {"metadata", {
+              {"id", "preview"}, {"title", "Fixture preview"}, {"input", "text"}, {"mode", "read-only"},
+              {"placements", {"beside"}}, {"suffixes", {".txt", ".guide.md"}}}}},
+          {{"point", "freeide.commands"}, {"metadata", {
+              {"id", "check-file"}, {"title", "Check selected resource"}, {"target", "file"},
+              {"placements", {"tree.context", "tab.context", "palette"}}, {"shortcut", "Control+Shift+J"}}}},
+          {{"point", "freeide.commands"}, {"metadata", {
+              {"id", "check-window"}, {"title", "Check active window"}, {"target", "window"}, {"placements", {"menu.file"}}}}}}},
   };
   Check(directory.Child("plugin.json").WriteString(manifest.dump(2)), "Write the matching native ABI manifest");
 }
 
+void PanelScopeIsolation() {
+  using Side = freeide::plugins::SidePanelSide;
+  folio::PanelFileTargets files;
+  files.Select(Side::Left, {"history", "root", "src/a.cpp", 3});
+  files.Select(Side::Bottom, {"results", "root", "src/b.cpp", 3});
+  Check(files.Resolve(Side::Left, "history", "root", 3).relative_path == "src/a.cpp" &&
+        files.Resolve(Side::Bottom, "results", "root", 3).relative_path == "src/b.cpp",
+        "Opening a second tool preserves each visible panel's file target");
+  files.Select(Side::Bottom);
+  Check(files.Resolve(Side::Bottom, "results", "root", 3).relative_path.empty() &&
+        files.Resolve(Side::Left, "history", "root", 3).relative_path == "src/a.cpp",
+        "Opening from the rail clears only the corresponding slot");
+  Check(files.Resolve(Side::Left, "other", "root", 3).relative_path.empty() &&
+        files.Resolve(Side::Left, "history", "different", 3).relative_path.empty() &&
+        files.Resolve(Side::Left, "history", "root", 4).relative_path.empty(),
+        "A different panel, project, or plugin generation cannot inherit the old file");
+}
+
 void MetadataContracts(const hpk::PackageInfo& inspected) {
-  Check(inspected.extensions.size() == 3, "Inspect editor, settings, and bottom panel declarations");
+  Check(inspected.extensions.size() == 6, "Inspect original extensions and optional command metadata");
   folio::ValidateFilePlugin(inspected);
+  for (const auto& patch : nlohmann::json::parse(R"([
+      {"id":"invalid id"}, {"title":""}, {"titleZh":"x\ny"}, {"target":"unknown"},
+      {"placements":[]}, {"placements":["other"]}, {"placements":["palette","palette"]},
+      {"shortcut":"J"}, {"shortcut":"Control+C"}, {"shortcut":"Control+Z"}, {"shortcut":"none"},
+      {"shortcut":"Control+Meta+J"}, {"shortcut":"Control+K,Control+J"}, {"shortcut":123},
+      {"placements":["tree.context"],"shortcut":"Control+Shift+J"},
+      {"target":"window","placements":["tree.context"]}, {"id":"check-window"}
+  ])")) {
+    auto package = inspected;
+    auto metadata = nlohmann::json::parse(*package.extensions[4].metadata_json);
+    metadata.merge_patch(patch);
+    package.extensions[4].metadata_json = metadata.dump();
+    bool rejected = false;
+    try { folio::ValidateFilePlugin(package); } catch (const std::exception&) { rejected = true; }
+    Check(rejected, "Reject invalid command metadata: " + patch.dump());
+  }
+  const auto reject_provider = [&](const nlohmann::json& patch, bool duplicate = false) {
+    auto package = inspected;
+    auto metadata = nlohmann::json::parse(*package.extensions[3].metadata_json);
+    metadata.merge_patch(patch);
+    package.extensions[3].metadata_json = metadata.dump();
+    if (duplicate) package.extensions.push_back(package.extensions[3]);
+    bool rejected = false;
+    try { folio::ValidateFilePlugin(package); } catch (const std::exception&) { rejected = true; }
+    Check(rejected, "Reject malformed or unsupported provider: " + patch.dump());
+  };
+  reject_provider({{"mode", "write"}});
+  reject_provider({{"input", "bytes"}});
+  reject_provider({{"placements", {"beside", "replace"}}});
+  reject_provider({{"suffixes", {".md", ".MD"}}});
+  reject_provider({{"suffixes", {".a..md"}}});
+  reject_provider({{"suffixes", {"../bad"}}});
+  reject_provider(nlohmann::json::object(), true);
   const auto reject = [&](nlohmann::json metadata, bool duplicate = false) {
     auto package = inspected;
     package.extensions[1].metadata_json = metadata.dump();
@@ -99,6 +163,17 @@ void MetadataContracts(const hpk::PackageInfo& inspected) {
   reject({{"id", "preferences"}, {"title", "First\nSecond"}});
   reject({{"id", "preferences"}, {"title", "Preferences"}, {"keywords", {""}}});
   reject({{"id", "preferences"}, {"title", "Preferences"}}, true);
+  for (const auto& invalid : nlohmann::json::parse(
+           R"([null, [], "wrong", {}, {"title":" "}, {"title":"bad\nline"}, {"title":"ok","titleZh":""}])")) {
+    auto package = inspected;
+    auto panel = nlohmann::json::parse(*package.extensions[2].metadata_json);
+    panel["fileCommand"] = invalid;
+    package.extensions[2].metadata_json = panel.dump();
+    bool rejected = false;
+    try { folio::ValidateFilePlugin(package); } catch (const std::exception&) { rejected = true; }
+    Check(rejected, "Reject invalid panel command metadata before activation");
+  }
+  // Existing v1 panels need no fileCommand declaration.
   for (const auto* side : {"left", "right", "bottom", "top", "Bottom", ""}) {
     auto package = inspected;
     package.extensions[2].metadata_json = nlohmann::json{
@@ -177,6 +252,7 @@ struct Fixture {
   explicit Fixture(File directory) : profile(std::move(directory)) {}
   File profile;
   std::shared_ptr<folio::FilePlugins> plugins;
+  std::shared_ptr<folio::SettingsStore> preferences = std::make_shared<folio::SettingsStore>(std::nullopt);
   ce::EditorController first;
   ce::EditorController second;
   ce::Document first_document{"alpha"};
@@ -245,6 +321,12 @@ bool InputEnabled(const ce::EditorController& editor) {
   return settings && settings->text_input_enabled;
 }
 
+bool HasCaretShape(const ce::EditorController& editor, ce::CaretShape shape) {
+  const auto handle = editor.GetSettings();
+  const auto settings = handle ? handle->Get() : std::nullopt;
+  return settings && settings->caret_shape == shape;
+}
+
 std::string Text(const ce::EditorController& editor) {
   const auto document = editor.GetDocument();
   Check(document.has_value(), "Editor has a mounted document");
@@ -277,7 +359,7 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
         auto& state = *owner;
         state.tasks = UseApplicationTaskScope();
         state.plugins = std::make_shared<folio::FilePlugins>(profile, state.tasks);
-        context.Provide(std::make_shared<folio::SettingsStore>(std::nullopt));
+        context.Provide(state.preferences);
         context.Provide(std::make_shared<folio::EditorPluginService>(folio::EditorPluginService{state.plugins}));
         state.tasks.Launch([state = &state, package, tool, install_source]() -> Task<void> {
           try {
@@ -320,6 +402,9 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
         InputEnabled(state.first) && InputEnabled(state.second);
   }, "Open ordinary editors before any plugin is installed");
   ui.Pump();
+  Check(HasCaretShape(state.first, ce::CaretShape::Bar) &&
+        HasCaretShape(state.second, ce::CaretShape::Bar),
+        "Ordinary editors start with a bar caret");
   for (const auto* pane : {"first-pane", "second-pane"}) {
     const auto parent = ui.Find(UiSelector::Key(pane));
     const auto bounds = parent.One().bounds;
@@ -362,11 +447,64 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
   Check(panels.size() == 1 && panels.front().id == "freeide.test.native-editor:bottom" &&
         panels.front().side == freeide::plugins::SidePanelSide::Bottom,
         "Bottom metadata registers a bottom panel in the native catalog");
+  Check(panels.front().file_command && panels.front().file_command->Label(false) == "Inspect project file" &&
+        panels.front().file_command->Label(true) == "查看项目文件",
+        "The host can enumerate localized file commands without constructing the plugin view");
   Check(Count(Events(profile), "bottom-create\n") == 0, "Bottom factories remain lazy until mounted");
   const auto& pages = state.plugins->SettingsPages();
   Check(pages.size() == 1 && pages[0].id == settings_id && pages[0].title == "Native editor preferences" &&
         pages[0].keywords == std::vector<std::string>{"modal", "typing"}, "Register settings page metadata");
   Check(!state.plugins->CreateSettingsPage("unknown:page"), "Unknown settings pages do not activate plugins");
+  const auto matches = state.plugins->ProvidersFor("Docs.Guide.MD");
+  Check(matches.size() == 1 && matches.front().id == "freeide.test.native-editor:preview" &&
+        state.plugins->ProvidersFor("Docs.md").empty(), "Match the full normalized suffix, not its final component");
+  const auto& preview_id = matches.front().id;
+  const auto generation = state.plugins->revision.Get();
+  using namespace freeide::plugins;
+  const auto windows = state.plugins->CommandsFor(CommandOrigin::FileMenu, false);
+  const folio::KeyCombination chord{Key::J, {.shift = true, .control = true}};
+  const auto file_command = "freeide.test.native-editor:check-file";
+  const auto defaults = folio::ResolveShortcuts({});
+  const auto user = folio::ResolveShortcuts({{"folio.save", {chord}}});
+  folio::SuggestedShortcuts suggestions;
+  suggestions.Add(chord, "a:open");
+  suggestions.Add(chord, "b:open");
+  Check(suggestions.Owner(chord, defaults).empty(), "Neither conflicting command wins");
+  suggestions.Add(chord, "c:open");
+  Check(suggestions.Owner(chord, defaults).empty(), "A third claim cannot revive a conflicting shortcut");
+  suggestions = {};
+  suggestions.Add(chord, "b:open");
+  Check(suggestions.Owner(chord, defaults) == "b:open" && suggestions.Owner(chord, user).empty(),
+        "Rebuilding restores a sole suggestion without overriding the user");
+  const folio::KeyCombination save{Key::S, {.control = true}};
+  suggestions.Add(save, "b:save");
+  Check(suggestions.Owner(save, defaults).empty(), "A host default remains authoritative");
+  Check(state.plugins->ShortcutOwner(chord, defaults) == file_command &&
+        state.plugins->ShortcutFor(file_command, defaults) == chord, "Resolve a suggested key without activating code");
+  Check(state.plugins->ShortcutOwner(chord, user).empty() && !state.plugins->ShortcutFor(file_command, user),
+        "A user's live binding suppresses both plugin dispatch and shortcut hints");
+  Check(windows.size() == 1 && state.plugins->CommandsFor(CommandOrigin::Palette, false).empty() &&
+        state.plugins->CommandsFor(CommandOrigin::Palette, true).size() == 1, "Filter commands by origin and target");
+  CommandRequest request{windows.front().id, "fixture", CommandOrigin::FileMenu, {}, {}};
+  Check(state.plugins->ExecuteCommand(request, catalog_revision).outcome == CommandOutcome::Unavailable,
+        "Reject a stale command generation");
+  request.project.name = "unrelated";
+  Check(state.plugins->ExecuteCommand(request, generation).outcome == CommandOutcome::Unavailable &&
+        !Count(Events(profile), "command-create\n"), "Window commands must not receive a project");
+  request.project = {};
+  Check(state.plugins->ExecuteCommand(request, generation).outcome == CommandOutcome::Completed &&
+        Count(Events(profile), "command-create\n") == 1 && Count(Events(profile), "command-destroy\n") == 1,
+        "An explicit dispatch invokes one short-lived command provider");
+  Check(!state.plugins->CreateProvider(preview_id, "other.pdf", generation) &&
+        !state.plugins->CreateProvider(preview_id, "notes.txt", catalog_revision) &&
+        !state.plugins->CreateProvider("unknown:preview", "notes.txt", generation) &&
+        Count(Events(profile), "preview-create\n") == 0, "Reject unsupported and stale requests before activation");
+  {
+    const auto handle = state.plugins->CreateProvider(preview_id, "notes.txt", generation);
+    Check(handle && Count(Events(profile), "preview-create\n") == 1,
+          "A valid explicit request creates one real native provider");
+  }
+  Check(Count(Events(profile), "preview-destroy\n") == 1, "Releasing the provider releases the native instance");
 
   Wait(ui, [&] {
     if (!state.plugins->startup_error.empty()) throw std::runtime_error("Editor activation: " + state.plugins->startup_error);
@@ -383,13 +521,31 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
   for (int i = 0; i < 4; ++i) ui.Pump(16ms);
   Check(initial_attaches == 2 && Count(Events(profile), "attach\n") == initial_attaches,
         "Mount state recomposition does not repeatedly attach plugin instances");
+  Check(HasCaretShape(state.first, ce::CaretShape::Block) &&
+        HasCaretShape(state.second, ce::CaretShape::Block),
+        "Both plugin editors keep their block carets across recomposition");
   mode_items.Tap();
   ui.Pump();
   Check(InputEnabled(state.first) && Count(Events(profile), "status-mode-activate\n") == 1,
         "A registered status action invokes the native plugin: input="+std::to_string(InputEnabled(state.first))+" events="+Events(profile));
+  Check(HasCaretShape(state.first, ce::CaretShape::Underline) &&
+        HasCaretShape(state.second, ce::CaretShape::Block),
+        "A non-key plugin action changes only its editor's caret");
+  auto preferences = state.preferences->Get();
+  preferences.editor.text_size = 19;
+  state.preferences->Set(std::move(preferences));
+  ui.Pump();
+  const auto editor_settings = state.first.GetSettings();
+  const auto changed_settings = editor_settings ? editor_settings->Get() : std::nullopt;
+  Check(changed_settings && changed_settings->editor_text_size == 19.0F &&
+        HasCaretShape(state.first, ce::CaretShape::Underline) &&
+        HasCaretShape(state.second, ce::CaretShape::Block),
+        "Applying new editor settings preserves both active caret overrides");
+
   mode_items.Tap();
   ui.Pump();
   Check(!InputEnabled(state.first), "Registered status mode returns to Normal");
+  Check(HasCaretShape(state.first, ce::CaretShape::Block), "Normal status restores the block caret");
   FocusEditor(ui, "first-pane");
   Check(state.first.GotoPosition({0, 2}), "Position first editor for modal movement");
   ui.Pump();
@@ -414,12 +570,16 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
         "Switching panes replaces the footer with the second editor's status");
   state.right_active = false;
   ui.Pump();
+  Check(HasCaretShape(state.first, ce::CaretShape::Underline) &&
+        HasCaretShape(state.second, ce::CaretShape::Block),
+        "Switching active panes preserves each caret override");
   Check(SendText(ui, TextInputCommandKind::CommitText, "X") == TextInputResultCode::Ok &&
         Text(state.first) == "aXlpha", "Insert typing reaches the native text client exactly once");
   ui.PressKey(Key::Escape);
   Check(!InputEnabled(state.first) && ui.Find(UiSelector::Text("FIXTURE NORMAL")).Count() == 1 &&
         !ui.Find(UiSelector::Text("FIXTURE INSERT")).Exists(),
         "Escape restores Normal mode status and native text admission");
+  Check(HasCaretShape(state.first, ce::CaretShape::Block), "Escape restores the block caret");
   Check(SendText(ui, TextInputCommandKind::CommitText, "blocked") != TextInputResultCode::Ok,
         "Native text admission closes again after Escape");
 
@@ -445,12 +605,26 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
   Wait(ui, [&] { return ui.Find(UiSelector::Key("fixture-settings-field")).Exists(); }, "Lazily mount native settings view");
   Check(ui.Find(UiSelector::Text("Native fixture settings")).Exists() &&
         Count(Events(profile), "settings-create\n") == 1, "Settings Content comes from a real native SettingsPage");
-  ui.Find(UiSelector::Key("fixture-settings-field")).Tap();
+  const auto field = ui.Find(UiSelector::Key("fixture-settings-field"));
+  const auto apply = ui.Find(UiSelector::Key("fixture-apply"));
+  Check(!apply.One().enabled, "The SDK Apply control rejects an invalid empty draft");
+  field.Tap();
   const auto keys_before_settings = Count(Events(profile), "key\n");
   ui.PressKey(Key::I);
+  Check(SendText(ui, TextInputCommandKind::UpdateComposition, "preedit") == TextInputResultCode::Ok &&
+        !apply.One().enabled && ui.Find(UiSelector::Text("No applied preference")).Exists(),
+        "A valid-looking IME preedit is never eligible for Apply");
   Check(SendText(ui, TextInputCommandKind::CommitText, "i preference") == TextInputResultCode::Ok &&
-        ui.Find(UiSelector::Key("fixture-settings-field")).One().value == "i preference",
+        field.One().value == "i preference" && apply.One().enabled,
         "A focused settings text field types normally while both source editors are Normal");
+  Check(ui.Find(UiSelector::Text("No applied preference")).Exists(), "Editing does not implicitly commit");
+  apply.Tap();
+  ui.Pump();
+  Check(ui.Find(UiSelector::Text("i preference")).Exists(), "Apply receives the latest committed input");
+  field.Tap();
+  field.ReplaceText(std::string(33, 'a'));
+  Check(!apply.One().enabled && ui.Find(UiSelector::Text("i preference")).Exists(),
+        "An invalid replacement cannot overwrite an applied preference");
   Check(Count(Events(profile), "key\n") == keys_before_settings && !InputEnabled(state.first) &&
         !InputEnabled(state.second), "Settings input never reaches editor extension key handlers");
 
@@ -479,6 +653,18 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
   Check(InputEnabled(state.first) && InputEnabled(state.second) && state.plugins->SettingsPages().empty() &&
         state.plugins->CreateEditorExtensions().empty() && !state.plugins->CreateSettingsPage(settings_id),
         "Disabled plugin restores ordinary input and removes its factories");
+  Check(state.plugins->ShortcutOwner(chord, defaults).empty() && !state.plugins->ShortcutFor(file_command, defaults),
+        "Disabling an extension releases its suggested key");
+  Check(state.plugins->CommandsFor(CommandOrigin::FileMenu, false).empty() &&
+        state.plugins->ExecuteCommand(request, generation).outcome == CommandOutcome::Unavailable,
+        "Disabled commands cannot be reactivated by a retained request");
+  Check(state.plugins->ProvidersFor("notes.txt").empty() &&
+        !state.plugins->CreateProvider(preview_id, "notes.txt", state.plugins->revision.Get()),
+        "A disabled plugin cannot provide a preview");
+  Check(HasCaretShape(state.first, ce::CaretShape::Bar) &&
+        HasCaretShape(state.second, ce::CaretShape::Bar) &&
+        stopped.find("caret-set-failed") == std::string::npos,
+        "Disable releases all caret overrides without failed live updates");
   FocusEditor(ui, "first-pane");
   Check(state.first.GotoPosition({0, 0}), "Position ordinary editor after plugin disable");
   Check(SendText(ui, TextInputCommandKind::CommitText, "Z") == TextInputResultCode::Ok &&
@@ -488,14 +674,294 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
   Check(Events(profile) == stopped, "No extension callbacks run after native deactivation");
   fixture = nullptr;
 }
+
+void FileCommandFlow(const File& package, const File& tool, const char* resources) {
+  TemporaryProfile storage;
+  const File data(storage.path.string());
+  const auto root = data.Child("Project");
+  const auto document = root.Child("notes.txt");
+  Check(root.CreateDirectories() && document.WriteString("sample"), "Create the project file for command routing");
+  Check(root.Child("other.txt").WriteString("other"), "Create an unopened file next to the active document");
+  const auto bundle = data.Child("fixture.hpk");
+  PreparePackage(package);
+  Bundle(tool, package, bundle);
+  std::shared_ptr<folio::FilePlugins> plugins;
+  TaskScope tasks;
+  const Application application(App, {.show_debug_overlay = false,
+      .application_hooks = {[&](ApplicationContext& context) {
+        auto store = std::make_shared<folio::WorkspaceStore>(std::nullopt);
+        store->Set({.active_window = "files", .windows = {{.id = "files"}},
+                    .recent = {{"root", "Project", {root.Path(), true}, folio::RecentKind::Folder}}});
+        folio::InstallFolioWithWorkspace(context, std::move(store), data);
+        tasks = UseApplicationTaskScope();
+      }},
+      .window_hooks = {folio::InstallWorkbench, [&](WindowContext&) {
+        plugins = UseService<folio::EditorPluginService>()->plugins;
+      }}});
+  UiTest ui(application, {.viewport = {1100, 740},
+      .resource_provider = std::make_shared<folio::test::PackageResources>(resources)});
+  Wait(ui, [&] { return plugins && plugins->ready.Get(); }, "Initialize workbench plugin catalog");
+  const auto project = ui.FindSemantics(UiSemanticSelector::Label("Project"));
+  Wait(ui, [&] { return project.Exists(); }, "Show recent project");
+  project.PerformSemanticAction({SemanticActionKind::Activate, {}});
+  const auto file = ui.FindSemantics(UiSemanticSelector::AllOf(UiSemanticSelector::Role(SemanticRole::TreeItem),
+      UiSemanticSelector::Label("notes.txt")));
+  Wait(ui, [&] { return file.Exists(); }, "Expand project tree");
+  file.PerformSemanticAction({SemanticActionKind::Activate, {}});
+  Wait(ui, [&] { return ui.Find(UiSelector::Key("source-editor")).Exists(); }, "Open a project file");
+
+  const auto command = ui.Find(UiSelector::Key("palette-freeide.test.native-editor:bottom:file"));
+  const auto search = ui.Find(UiSelector::Key("palette-query"));
+  const auto open_palette = [&] {
+    ui.PressKey(Key::P, {.shift = true, .control = true});
+    Wait(ui, [&] { return search.Exists(); }, "Open workbench command palette");
+    search.ReplaceText("Inspect project file");
+    ui.Pump();
+  };
+  open_palette();
+  Check(!command.Exists(), "An uninstalled panel contributes no commands");
+  ui.PressKey(Key::Escape);
+  Wait(ui, [&] { return !search.Exists(); }, "Dismiss empty command search");
+  std::string error;
+  bool done = false;
+  tasks.Launch([&]() -> Task<void> {
+    try {
+      const auto manager = std::shared_ptr<hpk::PluginManager>(plugins, &plugins->manager);
+      const auto inspection = co_await folio::InspectFilePlugin(manager, bundle);
+      Check(inspection.approval.has_value(), "Inspect command fixture");
+      co_await plugins->Install(bundle, *inspection.approval, std::nullopt);
+    } catch (const std::exception& failure) { error = failure.what(); }
+    done = true;
+  });
+  Wait(ui, [&] { return done; }, "Install command fixture");
+  Check(error.empty(), "Install command fixture: " + error);
+  const auto profile = data.Child("plugins");
+  ui.Find(UiSelector::Key("file-menu")).Tap();
+  ui.Find(UiSelector::Text("Check active window")).Tap();
+  Wait(ui, [&] { return Count(Events(profile), "invoke:freeide.test.native-editor:check-window::\n") == 1; },
+       "A window command receives no file or project even with an editor open");
+  open_palette();
+  search.ReplaceText("Check selected resource");
+  Check(Count(Events(profile), "command-create\n") == 1, "Searching a command does not activate its factory");
+  const KeyModifiers shortcut{.shift = true, .control = true};
+  Check(ui.Find(UiSelector::Text(folio::ShortcutLabel({Key::J, shortcut}))).Exists(),
+        "The palette displays the resolved plugin binding");
+  ui.Find(UiSelector::Key("palette-freeide.test.native-editor:check-file")).Tap();
+  Wait(ui, [&] { return Count(Events(profile), "invoke:freeide.test.native-editor:check-file:Project:notes.txt\n") == 1; },
+       "Palette command receives the actual selected project file once");
+  const auto count_file = [&] {
+    return Count(Events(profile), "invoke:freeide.test.native-editor:check-file:Project:notes.txt\n");
+  };
+  ui.Find(UiSelector::Key("source-editor")).Tap();
+  ui.Pump();
+  ui.PressKey(Key::J, shortcut);
+  Check(count_file() == 2, "A shortcut routes once to the selected source file");
+  ui.SendKey({.key = Key::J, .modifiers = shortcut, .repeat = true});
+  ui.Pump();
+  Check(count_file() == 2, "Held keys never re-execute plugin commands");
+  open_palette();
+  ui.PressKey(Key::J, shortcut);
+  Check(count_file() == 2, "Palette input must not invoke a source editor shortcut");
+  Wait(ui, [&] { return command.Exists(); }, "Discover file command after live installation");
+  Check(!ui.Find(UiSelector::Key("fixture-bottom-body")).Exists(), "Searching does not open a panel");
+  command.Tap();
+  Wait(ui, [&] { return ui.Find(UiSelector::Text("Project:notes.txt")).Exists(); },
+       "The native panel receives the selected project and relative file after dismissal");
+
+  const auto invoke_menu = [&](Rect bounds, const char* label = "Inspect project file") {
+    const Point point{bounds.x + bounds.width / 2, bounds.y + bounds.height / 2};
+    for (const auto phase : {PointerEventType::Down, PointerEventType::Up}) {
+      ui.SendPointer({.type = phase, .pointer_id = 23, .position = point, .device_kind = PointerDeviceKind::Mouse,
+                      .changed_button = PointerButton::Secondary,
+                      .pressed_buttons = phase == PointerEventType::Down ? PointerButton::Secondary : PointerButton::None});
+    }
+    const auto item = ui.Find(UiSelector::Text(label));
+    Wait(ui, [&] { return item.Exists(); }, "Open a file command from the context menu");
+    item.Tap();
+    Wait(ui, [&] { return !item.Exists(); }, "Dismiss the file context menu");
+  };
+  const auto other = ui.FindSemantics(UiSemanticSelector::AllOf(UiSemanticSelector::Role(SemanticRole::TreeItem),
+      UiSemanticSelector::Label("other.txt")));
+  const auto bounds = other.One().bounds.Intersection(ui.Find(UiSelector::Key("file-tree-viewport")).One().visible_bounds);
+  invoke_menu(bounds, "Check selected resource");
+  Wait(ui, [&] { return Count(Events(profile), "invoke:freeide.test.native-editor:check-file:Project:other.txt\n") == 1; },
+       "Tree command receives the unopened resource instead of the active document");
+  invoke_menu(bounds);
+  Wait(ui, [&] { return ui.Find(UiSelector::Text("Project:other.txt")).Exists(); },
+       "The tree uses the clicked file rather than the selected editor");
+  const auto editor = ui.FindSemantics(UiSemanticSelector::Identifier("article-editor"));
+  Check(editor.One().value == "sample", "The file command must not open or modify a second document");
+  const auto tab = ui.FindSemantics(UiSemanticSelector::AllOf(UiSemanticSelector::Role(SemanticRole::Tab),
+      UiSemanticSelector::Label("notes.txt")));
+  if (tab.Exists()) {
+    invoke_menu(tab.One().bounds);
+  } else {
+    Check(ui.FindSemantics(UiSemanticSelector::Identifier("document-switcher")).Exists(),
+          "A single-window host exposes the document switcher instead of desktop tabs");
+    ui.Find(UiSelector::Key("file-menu")).Tap();
+    ui.Find(UiSelector::Text("Inspect project file")).Tap();
+  }
+  Wait(ui, [&] { return ui.Find(UiSelector::Text("Project:notes.txt")).Exists(); },
+       "The document command restores the original document target");
+
+  const auto open_preview = [&] {
+    ui.Find(UiSelector::Key("file-menu")).Tap();
+    ui.Find(UiSelector::Text("Fixture preview")).Tap();
+    Wait(ui, [&] { return ui.Find(UiSelector::Key("fixture-preview")).Exists(); }, "Mount the preview beside source");
+  };
+  const auto type_source = [&](std::string text) {
+    ui.Find(UiSelector::Key("source-editor")).Tap();
+    ui.PressKey(Key::I);
+    Check(SendText(ui, TextInputCommandKind::CommitText, std::move(text)) == TextInputResultCode::Ok,
+          "Commit real source input while a provider is installed");
+  };
+  const auto preview_matches = [&] {
+    return ui.Find(UiSelector::Text("notes.txt:" + editor.One().value)).Exists();
+  };
+  type_source("1");
+  const auto before_preview = editor.One().value;
+  Check(before_preview != "sample" && document.ReadString().Value() == "sample", "The edit is in memory only");
+  open_preview();
+  Wait(ui, preview_matches, "The initial preview includes unsaved source text");
+  type_source("2");
+  Wait(ui, preview_matches, "The open preview follows committed edits");
+  Check(editor.One().value != before_preview, "Typing changes the source while previewing");
+  ui.Find(UiSelector::Key("close-editor-preview")).Tap();
+  Wait(ui, [&] { return !ui.Find(UiSelector::Key("fixture-preview")).Exists(); }, "Close only the preview");
+  ui.Find(UiSelector::Key("source-editor")).Tap();
+  ui.PressKey(Key::Z, {.control = true});
+  Wait(ui, [&] { return editor.One().value == before_preview; }, "Closing a preview preserves source undo");
+  open_preview();
+  Wait(ui, preview_matches, "A reopened preview starts with the current revision");
+  done = false;
+  plugins->package_work = folio::FilePlugins::PackageWork::Changing;
+  tasks.Launch([&]() -> Task<void> {
+    try { co_await plugins->SetEnabled(plugin_id, false); }
+    catch (const std::exception& failure) { error = failure.what(); }
+    plugins->package_work = folio::FilePlugins::PackageWork::Idle;
+    done = true;
+  });
+  Wait(ui, [&] { return done; }, "Disable the active provider");
+  Check(error.empty() && !ui.Find(UiSelector::Key("fixture-bottom-body")).Exists(),
+        "Disabling the provider releases its view: " + error);
+  Check(!ui.Find(UiSelector::Key("fixture-preview")).Exists() && editor.One().value == before_preview &&
+        document.ReadString().Value() == "sample", "Disable preserves unsaved source and original disk contents");
+  ui.Find(UiSelector::Key("source-editor")).Tap();
+  ui.PressKey(Key::J, shortcut);
+  Check(count_file() == 2, "A removed plugin cannot receive shortcuts");
+  open_palette();
+  Check(!command.Exists(), "A disabled plugin leaves no file command behind");
+  ui.PressKey(Key::Escape);
+}
+
+// Exercise the independently built plugin, not a renderer linked into the host.
+void MarkdownPreviewFlow(const File& package, const File& tool, const char* resources) {
+  TemporaryProfile storage;
+  const File data(storage.path.string());
+  const auto document = data.Child("Readme.MD");
+  const auto bundle = data.Child("markdown.hpk");
+  Check(document.WriteString("# Disk"), "Create Markdown document");
+  Bundle(tool, package, bundle);
+
+  std::shared_ptr<folio::FilePlugins> plugins;
+  TaskScope tasks;
+  const Application application(App, {.show_debug_overlay = false,
+      .application_hooks = {[&](ApplicationContext& context) {
+        auto store = std::make_shared<folio::WorkspaceStore>(std::nullopt);
+        store->Set({.active_window = "preview", .windows = {{.id = "preview",
+            .tabs = {{.id = 1, .name = document.Name(), .location = {document.Path(), true}}}, .selected = 1}}});
+        folio::InstallFolioWithWorkspace(context, std::move(store), data);
+        tasks = UseApplicationTaskScope();
+      }},
+      .window_hooks = {folio::InstallWorkbench, [&](WindowContext&) {
+        plugins = UseService<folio::EditorPluginService>()->plugins;
+      }}});
+  UiTest ui(application, {.viewport = {1120, 740},
+      .resource_provider = std::make_shared<folio::test::PackageResources>(resources)});
+  const auto source = ui.Find(UiSelector::Key("source-editor"));
+  const auto editor = ui.FindSemantics(UiSemanticSelector::Identifier("article-editor"));
+  const auto preview = ui.Find(UiSelector::Key("markdown-content"));
+  Wait(ui, [&] { return plugins && plugins->ready.Get() && editor.Exists() && editor.One().value == "# Disk"; },
+       "Open the original file with no plugin installed");
+  const auto full_width = source.One().visible_bounds.width;
+  const auto replace = [&](const std::string& markdown) {
+    source.Tap();
+    ui.PressKey(Key::A, {.control = true});
+    Check(SendText(ui, TextInputCommandKind::CommitText, markdown) == TextInputResultCode::Ok,
+          "Commit the Markdown edit");
+    Wait(ui, [&] { return editor.One().value == markdown; }, "Apply the edit in CodeEditor");
+  };
+  replace("# Unsaved");
+  bool done = false;
+  std::string error;
+  tasks.Launch([&]() -> Task<void> {
+    try {
+      const auto manager = std::shared_ptr<hpk::PluginManager>(plugins, &plugins->manager);
+      const auto inspected = co_await folio::InspectFilePlugin(manager, bundle);
+      Check(inspected.approval.has_value(), "Inspect the standalone Markdown package");
+      co_await plugins->Install(bundle, *inspected.approval, std::nullopt);
+    } catch (const std::exception& e) { error = e.what(); }
+    done = true;
+  });
+  Wait(ui, [&] { return done; }, "Install the standalone Markdown provider");
+  Check(error.empty(), "Install Markdown provider: " + error);
+  Check(!preview.Exists() && source.One().visible_bounds.width == full_width,
+        "Installation alone must not occupy space or replace the active editor");
+  const auto show = [&] {
+    ui.PressKey(Key::P, {.shift = true, .control = true});
+    const auto search = ui.Find(UiSelector::Key("palette-query"));
+    Wait(ui, [&] { return search.Exists(); }, "Open the command palette");
+    search.ReplaceText("Markdown Preview");
+    ui.Find(UiSelector::Key("palette-freeide.markdown-preview:preview:preview")).Tap();
+    Wait(ui, [&] { return preview.Exists(); }, "Render the real Markdown module");
+  };
+  const auto contains = [&](const char* text) { return preview.Find(UiSelector::Text(text)).Exists(); };
+  show();
+  const auto left = source.One().visible_bounds;
+  const auto right = preview.One().visible_bounds;
+  Check(contains("Unsaved") && left.width > 100 && right.width > 100 && left.x + left.width <= right.x + 0.5F,
+        "The preview is beside the source and reads its unsaved heading");
+  replace("# Temporary");
+  replace("# Updated\n\n**bold**");
+  Wait(ui, [&] { return contains("Updated") && contains("bold"); }, "Refresh rendered Markdown");
+  Check(!contains("Temporary") && !contains("Unsaved"), "Do not show an older render");
+  ui.Find(UiSelector::Key("close-editor-preview")).Tap();
+  Wait(ui, [&] { return !preview.Exists() && source.One().visible_bounds.width == full_width; },
+       "Closing the preview restores the full source width");
+  source.Tap();
+  ui.PressKey(Key::Z, {.control = true});
+  Wait(ui, [&] { return editor.One().value == "# Temporary"; }, "Preserve source undo history");
+  show();
+  Check(contains("Temporary"), "Reopen at the current revision");
+  replace("# Pending");
+  done = false;
+  plugins->package_work = folio::FilePlugins::PackageWork::Changing;
+  tasks.Launch([&]() -> Task<void> {
+    try { co_await plugins->SetEnabled("freeide.markdown-preview", false); }
+    catch (const std::exception& e) { error = e.what(); }
+    plugins->package_work = folio::FilePlugins::PackageWork::Idle;
+    done = true;
+  });
+  Wait(ui, [&] { return done; }, "Disable during a scheduled preview refresh");
+  ui.Pump(400ms);
+  Check(error.empty() && !preview.Exists() && plugins->ProvidersFor(document.Name()).empty() &&
+        editor.One().value == "# Pending" && document.ReadString().Value() == "# Disk",
+        "Disable leaves the original file and unsaved edits intact: " + error);
+}
 } // namespace
 
 int main(int argc, char** argv) {
   try {
+    if (argc == 5 && std::string_view(argv[1]) == "--markdown") {
+      MarkdownPreviewFlow(File(argv[3]), File(argv[4]), argv[2]);
+      return 0;
+    }
     Check(argc == 4, "Pass resources, the built native fixture package directory, and upstream hpk");
+    PanelScopeIsolation();
     TemporaryProfile temporary;
     const File package(argv[2]);
     NativeHost(File(temporary.path.string()), package, File(argv[3]), argv[1]);
+    FileCommandFlow(package, File(argv[3]), argv[1]);
     std::cout << "Native desktop plugin integration passed\n";
     return 0;
   } catch (const std::exception& error) {

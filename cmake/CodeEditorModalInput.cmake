@@ -3,7 +3,9 @@
 # and the ordinary desktop target names stay identical to Lib-CodeEditor.
 find_package(Git REQUIRED)
 set(freeide_editor_base "4e67fd0c33a927f49727f22b90b02862ddd7d3ab")
-set(freeide_editor_patch "${CMAKE_CURRENT_LIST_DIR}/patches/codeeditor-modal-input.patch")
+set(freeide_editor_patches
+    "${CMAKE_CURRENT_LIST_DIR}/patches/codeeditor-modal-input.patch"
+    "${CMAKE_CURRENT_LIST_DIR}/patches/codeeditor-caret-shape.patch")
 execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
     WORKING_DIRECTORY "${freeide_codeeditor_source_dir}"
     OUTPUT_VARIABLE freeide_editor_head OUTPUT_STRIP_TRAILING_WHITESPACE
@@ -19,11 +21,15 @@ if (freeide_editor_submodules MATCHES "(^|\n)[-+U]")
     message(FATAL_ERROR "CodeEditor submodules must match the pinned base. "
         "Run git submodule update --init --recursive in '${freeide_codeeditor_source_dir}'.")
 endif ()
-file(SHA256 "${freeide_editor_patch}" freeide_editor_patch_sha)
+set(freeide_editor_patch_hashes "")
+foreach (freeide_editor_patch IN LISTS freeide_editor_patches)
+    file(SHA256 "${freeide_editor_patch}" freeide_editor_patch_sha)
+    string(APPEND freeide_editor_patch_hashes "${freeide_editor_patch_sha}\n")
+endforeach ()
 file(SHA256 "${CMAKE_CURRENT_LIST_FILE}" freeide_editor_helper_sha)
 # Include the source path because the vendor link must follow a changed checkout.
 string(SHA256 freeide_editor_key
-    "${freeide_editor_base}|${freeide_editor_patch_sha}|${freeide_editor_helper_sha}|${freeide_codeeditor_source_dir}")
+    "${freeide_editor_base}|${freeide_editor_patch_hashes}|${freeide_editor_helper_sha}|${freeide_codeeditor_source_dir}")
 set(freeide_editor_copy "${CMAKE_BINARY_DIR}/freeide-codeeditor/${freeide_editor_key}/Lib-CodeEditor")
 set(freeide_editor_stamp "${freeide_editor_copy}/.freeide-patch")
 # An in-repository build must not let git apply discover the enclosing FreeIDE
@@ -53,14 +59,18 @@ if (NOT EXISTS "${freeide_editor_stamp}")
     # sources/profiles, avoiding a large copy. Native Windows may deny symlinks.
     file(CREATE_LINK "${freeide_codeeditor_source_dir}/3dparty"
         "${freeide_editor_copy}/3dparty" SYMBOLIC COPY_ON_ERROR)
-    execute_process(COMMAND ${freeide_editor_apply} --check --whitespace=error "${freeide_editor_patch}"
-        WORKING_DIRECTORY "${freeide_editor_copy}" COMMAND_ERROR_IS_FATAL ANY)
-    execute_process(COMMAND ${freeide_editor_apply} --whitespace=error "${freeide_editor_patch}"
-        WORKING_DIRECTORY "${freeide_editor_copy}" COMMAND_ERROR_IS_FATAL ANY)
-    file(WRITE "${freeide_editor_stamp}" "${freeide_editor_base}\n${freeide_editor_patch_sha}\n")
+    foreach (freeide_editor_patch IN LISTS freeide_editor_patches)
+        execute_process(COMMAND ${freeide_editor_apply} --check --whitespace=error "${freeide_editor_patch}"
+            WORKING_DIRECTORY "${freeide_editor_copy}" COMMAND_ERROR_IS_FATAL ANY)
+        execute_process(COMMAND ${freeide_editor_apply} --whitespace=error "${freeide_editor_patch}"
+            WORKING_DIRECTORY "${freeide_editor_copy}" COMMAND_ERROR_IS_FATAL ANY)
+    endforeach ()
+    file(WRITE "${freeide_editor_stamp}" "${freeide_editor_base}\n${freeide_editor_patch_hashes}")
 endif ()
 # Detect incomplete or externally changed patch files instead of silently skipping them.
-execute_process(COMMAND ${freeide_editor_apply} --reverse --check "${freeide_editor_patch}"
-    WORKING_DIRECTORY "${freeide_editor_copy}" COMMAND_ERROR_IS_FATAL ANY)
+foreach (freeide_editor_patch IN LISTS freeide_editor_patches)
+    execute_process(COMMAND ${freeide_editor_apply} --reverse --check "${freeide_editor_patch}"
+        WORKING_DIRECTORY "${freeide_editor_copy}" COMMAND_ERROR_IS_FATAL ANY)
+endforeach ()
 set(freeide_codeeditor_source_dir "${freeide_editor_copy}")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${freeide_editor_patch}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${freeide_editor_patches})

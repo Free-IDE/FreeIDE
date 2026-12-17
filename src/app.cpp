@@ -370,6 +370,7 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
   editor_options.settings.read_only = options.read_only;
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
   editor_options.settings.text_input_enabled = !mount.Get() || mount.Get()->TextInputEnabled();
+  if (const auto& extension = mount.Get()) editor_options.settings.caret_shape = extension->CaretShape();
   (void)plugin_key_revision.Get();
 #endif
   editor_options.theme = ce::EditorTheme::FromThemeSpec(theme);
@@ -439,6 +440,9 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
         .On<ViewEvents::FocusChanged>([editor_focused](bool focused) { editor_focused = focused; })
         .On<ViewEvents::KeyIntercept>([=](const KeyEvent& event) {
           if (const auto instance = mount.Get(); instance && options.active && options.available) {
+            if (event.type == KeyEventType::Down && (event.modifiers.control || event.modifiers.meta) &&
+                options.command_shortcut && !editor.IsComposing() && options.command_shortcut(event)) return true;
+
             const bool handled = instance->HandleKey(event);
             plugin_key_revision = plugin_key_revision.Get() + 1;
             return handled;

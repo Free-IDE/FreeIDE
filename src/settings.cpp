@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "../plugin-sdk/freeide_settings_ui.h"
 
 #include <algorithm>
 #include <charconv>
@@ -17,6 +18,7 @@
 using namespace huxerui;
 
 namespace l10n = app::strings;
+namespace pref = freeide::plugins::settings;
 
 namespace folio {
 namespace {
@@ -333,8 +335,7 @@ Text SettingsLabel(StringVariant label, const ThemeSpec& theme, FontWeight weigh
 }
 
 View SectionLabel(StringVariant title, const ThemeSpec& theme) {
-  return SettingsLabel(title, theme, FontWeight::SemiBold).With(
-      Semantics{.role = SemanticRole::Heading, .heading_level = 2});
+  return pref::Heading(std::move(title), theme);
 }
 
 View ThemeGroup(ThemeBrightness brightness, bool compact, const ThemeSpec& theme,
@@ -420,16 +421,17 @@ View CodeSettings(const ThemeSpec& theme, const EditorSettings& editor, std::sha
     store->Set(std::move(next));
     font = TextEditingValue::FromText(std::move(name));
   };
-  const bool valid_font = !font->composition && font->text.size() <= 128 &&
-      std::ranges::none_of(font->text, [](unsigned char c) { return c < 32; });
+  const auto valid_font = [](const std::string& name) {
+    return name.size() <= 128 && std::ranges::none_of(name, [](unsigned char c) { return c < 32; });
+  };
   const auto preview_family = CodeFontFamily(editor);
   return Column {
     SectionLabel(l10n::code_font, theme),
-    TextField(font).Label(l10n::code_font_family).Variant(TextFieldVariant::Outlined)
-        .Placeholder(l10n::code_font_bundled)
-        .OnChanged([font](const TextEditingValue& next) { font = next; }),
+    pref::TextInput("editor-font-family", l10n::code_font_family, l10n::code_font_bundled, font),
+    font->text != editor.code_font ? Text(l10n::code_font_pending, TextRole::Label)
+        .With(Foreground(theme.colors.on_surface_variant), Semantics{.live_region = SemanticLiveRegion::Polite}) : View{},
     Flow {
-      Button(l10n::apply).OnClick([save_font, font] { save_font(font->text); }).With(Enabled(valid_font)),
+      pref::ApplyText(l10n::apply, font, valid_font, save_font),
       Button(l10n::code_font_bundled).OnClick([save_font] { save_font({}); })
           .With(Enabled(editor.use_system_code_font || !editor.code_font.empty())),
       Button(l10n::code_font_reset).OnClick([save_font] { save_font({}, true); })
@@ -638,22 +640,13 @@ View SettingsAppearance() {
   const auto store = UseService<SettingsStore>();
   const auto& theme = UseTheme();
   const auto& settings = store->Get();
-  const auto draft_scale = UseState(std::optional<float>{});
-  const float displayed_scale = draft_scale.Get().value_or(static_cast<float>(settings.ui_font_percent));
   return Column{
-    Row{SectionLabel(l10n::ui_font_scale, theme).With(Grow()),
-        SettingsLabel(std::to_string(static_cast<int>(displayed_scale)) + "%", theme)}
-        .With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
-    Slider(displayed_scale).Range(ui_font_percent_min, ui_font_percent_max).Step(ui_font_percent_step)
-        .OnChanged([draft_scale](float value) { draft_scale = value; })
-        .OnCommitted([store, draft_scale](float value) {
+    pref::IntegerSlider("ui-font-slider", l10n::ui_font_scale, settings.ui_font_percent,
+        {ui_font_percent_min, ui_font_percent_max, ui_font_percent_step}, [store](int value) {
           auto next = store->Get();
-          next.ui_font_percent = static_cast<int>(value);
+          next.ui_font_percent = value;
           store->Set(std::move(next));
-          draft_scale = std::nullopt;
-        })
-        .OnCanceled([draft_scale] { draft_scale = std::nullopt; })
-        .With(Semantics{.label = l10n::ui_font_scale, .identifier = "ui-font-slider"}),
+        }, "%"),
     Divider(),
     AppearancePage(theme, UseViewportClass() != ViewportClass::Expanded || settings.ui_font_percent > 115,
         settings.theme, ResolveTheme(system_theme, UseSystemThemeBrightness()), store),
@@ -689,11 +682,11 @@ View SettingsTerminal() {
   }
   return Column {
     Text(l10n::terminal_appearance_hint, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
-    Switch(l10n::terminal_follow_theme, settings.follow_theme).OnChanged([store](bool follow) {
+    pref::Toggle("terminal-follow-theme", l10n::terminal_follow_theme, settings.follow_theme, [store](bool follow) {
       auto next = store->Get();
       next.terminal.follow_theme = follow;
       store->Set(std::move(next));
-    }).With(Semantics{.identifier = "terminal-follow-theme"}),
+    }),
     Text(l10n::terminal_background_hint, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
     TextField(font).Label(l10n::terminal_font_family).Variant(TextFieldVariant::Outlined)
         .Placeholder(l10n::terminal_system_font)
@@ -705,15 +698,11 @@ View SettingsTerminal() {
           store->Set(std::move(next));
         }).Key("terminal-font-family"),
     Text(l10n::terminal_font_hint, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
-    Row {
-      SectionLabel(l10n::terminal_font_size, theme).With(Grow()),
-      SettingsLabel(std::to_string(settings.font_size) + " px", theme),
-    }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
-    Slider(static_cast<float>(settings.font_size)).Range(10, 32).Step(1).OnChanged([store](float size) {
+    pref::IntegerSlider("terminal-font-size", l10n::terminal_font_size, settings.font_size, {10, 32}, [store](int size) {
       auto next = store->Get();
-      next.terminal.font_size = static_cast<int>(size);
+      next.terminal.font_size = size;
       store->Set(std::move(next));
-    }).With(Semantics{.label = l10n::terminal_font_size, .identifier = "terminal-font-size"}),
+    }, " px"),
     SectionLabel(l10n::terminal_history, theme),
     Flow {std::move(history)}.With(Spacing(6.0F)),
     Text(l10n::terminal_history_hint, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
@@ -731,23 +720,14 @@ View SettingsStatusBar() {
   const auto store = UseService<SettingsStore>();
   const auto& theme = UseTheme();
   const auto& settings = store->Get().status_bar;
-  const auto count_control = [store, &theme](bool left, int count) -> View {
-    const std::string side = left ? "Left" : "Right";
-    const auto update = [store, left](int limit) {
+  const auto count_control = [store](bool left, int count) -> View {
+    const auto label = left ? l10n::status_left_count : l10n::status_right_count;
+    return pref::IntegerSlider(left ? "status-bar-left-limit" : "status-bar-right-limit", label, count,
+                               {0, 12}, [store, left](int limit) {
       auto next = store->Get();
       (left ? next.status_bar.left_limit : next.status_bar.right_limit) = limit;
       store->Set(std::move(next));
-    };
-    return Column {
-      Row {
-        SectionLabel(side + " displayed count", theme).With(Grow()),
-        SettingsLabel(std::to_string(count), theme),
-      }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
-      Slider(static_cast<float>(count)).Range(0, 12).Step(1)
-          .OnChanged([update](float value) { update(static_cast<int>(value)); })
-          .With(Semantics{.label = side + " displayed count",
-                          .identifier = left ? "status-bar-left-limit" : "status-bar-right-limit"}),
-    }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch));
+    });
   };
   Views overrides;
   for (const auto& [id, position] : settings.positions) {
@@ -760,23 +740,25 @@ View SettingsStatusBar() {
     overrides.Add(Column {
       SettingsLabel(id, theme),
       Flow {
-        Button("Left").OnClick([set_position] { set_position("left"); }).With(Enabled(position != "left")),
-        Button("Right").OnClick([set_position] { set_position("right"); }).With(Enabled(position != "right")),
-        Button("Hidden").OnClick([set_position] { set_position("hidden"); }).With(Enabled(position != "hidden")),
-        Button("Reset").OnClick([set_position] { set_position({}); }),
+        pref::Segments("status-placement-" + id,
+            {l10n::status_position_left, l10n::status_position_right, l10n::status_position_hidden},
+            position == "left" ? 0U : position == "right" ? 1U : 2U, [set_position](std::size_t index) {
+          set_position(index == 0 ? "left" : index == 1 ? "right" : "hidden");
+        }),
+        Button(l10n::status_position_reset).OnClick([set_position] { set_position({}); }),
       }.With(Spacing(6.0F)),
     }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch)).Key("status-position-" + id));
   }
   return Column {
     count_control(true, settings.left_limit),
     count_control(false, settings.right_limit),
-    Text("Choose 0 to put all items on that side in its overflow menu.", TextRole::Label)
+    Text(l10n::status_overflow_hint, TextRole::Label)
         .With(Foreground(theme.colors.on_surface_variant)),
     Divider(),
-    SectionLabel("Item position overrides", theme),
-    Text("Use an item's status bar menu to move or hide it. Reset restores its default position.", TextRole::Label)
+    SectionLabel(l10n::status_positions, theme),
+    Text(l10n::status_positions_hint, TextRole::Label)
         .With(Foreground(theme.colors.on_surface_variant)),
-    settings.positions.empty() ? Text("No item position overrides.", TextRole::Label) : View{},
+    settings.positions.empty() ? Text(l10n::status_positions_empty, TextRole::Label) : View{},
     Column {std::move(overrides)}.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch)),
   }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
@@ -786,22 +768,29 @@ View SettingsDialog(DialogContext context, std::vector<NavigationPage> extra_pag
   const auto& theme = UseTheme();
   const auto store = UseService<SettingsStore>();
   std::vector<NavigationPage> pages{
-    {"appearance-options", l10n::appearance, {l10n::light, l10n::dark, l10n::follow_system, l10n::ui_font_scale, "theme"},
+    {"appearance-options", l10n::appearance,
+      {l10n::light, l10n::dark, l10n::follow_system, l10n::ui_font_scale, l10n::settings_theme_keyword, "theme"},
       [](DialogContext) { return SettingsAppearance(); }},
-    {"editor-options", l10n::editor, {l10n::text_size, l10n::code_font},
+    {"editor-options", l10n::editor, {l10n::text_size, l10n::code_font, l10n::code_font_family,
+      l10n::code_font_bundled, l10n::code_font_reset, l10n::settings_editor_size_keyword},
       [](DialogContext) { return SettingsEditor(); }},
     {"terminal-options", l10n::terminal,
-      {l10n::terminal_font_family, l10n::terminal_font_size, l10n::terminal_history, l10n::terminal_follow_theme},
+      {l10n::terminal_font_family, l10n::terminal_font_size, l10n::terminal_history, l10n::terminal_follow_theme,
+       l10n::terminal_background_hint, l10n::terminal_history_hint, l10n::terminal_system_font},
       [](DialogContext) { return SettingsTerminal(); }},
-    {"status-bar-options", "Status bar", {"left", "right", "overflow", "plugin", "position", "hidden"},
+    {"status-bar-options", l10n::settings_status_bar,
+      {l10n::status_left_count, l10n::status_right_count, l10n::status_overflow_hint, l10n::status_positions,
+       l10n::status_positions_hint, l10n::status_position_reset, "status bar", "left", "right", "overflow", "position", "hidden"},
       [](DialogContext) { return SettingsStatusBar(); }},
-    {"syntax-options", l10n::syntax_rules, {l10n::syntax_import, "SweetLine", "highlight"},
+    {"syntax-options", l10n::syntax_rules, {l10n::syntax_import, l10n::syntax_template,
+      l10n::syntax_rules_hint, l10n::settings_highlight_keyword, "SweetLine", "highlight"},
       [](DialogContext) { return SettingsSyntax(); }},
   };
-  if (!IsMobilePlatform()) pages.push_back({"keyboard-shortcuts", l10n::keyboard, {"shortcuts", l10n::editor},
+  if (!IsMobilePlatform()) pages.push_back({"keyboard-shortcuts", l10n::keyboard, {l10n::settings_shortcuts_keyword, l10n::editor},
       [](DialogContext) { return KeyboardSettings(); }});
   for (auto& page : extra_pages) pages.push_back(std::move(page));
-  View footer = Text(l10n::navigation_live_settings, TextRole::Label).With(Foreground(theme.colors.on_surface_variant));
+  // Full-page extensions own their save policy. The shared footer only reports host failures.
+  View footer;
   if (store->SaveFailed()) {
     footer = Row{Text(l10n::settings_save_failed).With(Grow(), Foreground(theme.colors.error)),
         Button(l10n::retry).OnClick([store] { store->Set(store->Get()); })}.With(Spacing(8.0F));

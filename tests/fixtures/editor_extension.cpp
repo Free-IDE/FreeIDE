@@ -1,5 +1,9 @@
+#include <freeide_command.h>
 #include <freeide_editor.h>
+#include <freeide_editor_provider.h>
+#include <freeide_project.h>
 #include <freeide_settings_page.h>
+#include <freeide_settings_ui.h>
 #include <freeide_side_panel.h>
 #include <huxerui/huxerui.h>
 #include <huxerui/pluginkit/plugin.h>
@@ -72,6 +76,7 @@ public:
     if (session_) {
       const bool inert = !session_->Alive() && session_->Text().empty() && !session_->Move({0, 0}) &&
           !session_->Replace({{0, 0}, {0, 0}}, "late") && !session_->SetTextInputEnabled(false) &&
+          !session_->SetCaretShape(fp::EditorCaretShape::Underline) &&
           !session_->PublishStatus(fp::StatusItem{.id = "late", .text = "late"}) &&
           !session_->RemoveStatus("mode");
       Record(context_, inert ? "detach-inert" : "detach-live-session");
@@ -80,6 +85,10 @@ public:
   }
 private:
   void PublishMode() {
+    if (!session_->SetCaretShape(insert_ ? fp::EditorCaretShape::Underline : fp::EditorCaretShape::Block)) {
+      Record(context_, "caret-set-failed");
+    }
+
     fp::StatusItem item;
     item.id = "mode";
     item.text = Status();
@@ -105,18 +114,22 @@ public:
   View Content() override {
     Record(context_, "settings-content");
     const auto value = value_;
-    return Scope([value] {
-      return Column{
-          Text("Native fixture settings"),
-          TextField(value.Get()).Label("Type preference").On<TextFieldEvents::Changed>([value](TextEditingValue next) {
-            value = std::move(next);
-          }).Key("fixture-settings-field"),
-      }.With(CrossAlign(CrossAxisAlignment::Stretch));
+    const auto applied = applied_;
+    return Scope([value, applied] {
+      namespace ui = fp::settings;
+      Views controls;
+      controls.Add(ui::TextInput("fixture-settings-field", "Type preference", "", value));
+      controls.Add(ui::SettingRow(Text(applied.Get(), TextRole::Label),
+          ui::ApplyText("Apply preference", value,
+              [](const std::string& text) { return !text.empty() && text.size() <= 32; },
+              [applied](std::string text) { applied = std::move(text); }).Key("fixture-apply")));
+      return ui::Section("Native fixture settings", UseTheme(), std::move(controls));
     });
   }
 private:
   const hpk::PluginContext& context_;
   State<TextEditingValue> value_{TextEditingValue{}};
+  State<std::string> applied_{std::string{"No applied preference"}};
 };
 
 class BottomPanel final : public fp::SidePanel {
@@ -125,15 +138,52 @@ public:
   ~BottomPanel() override { Record(context_, "bottom-destroy"); }
   View Content() override {
     Record(context_, "bottom-content");
-    return Text("Native bottom panel").Key("fixture-bottom-body");
+    return Scope([] {
+      const auto project = UseEnvironment<fp::ProjectContext>();
+      const auto file = UseEnvironment<fp::PanelFileContext>();
+      const auto label = file.relative_path.empty() ? "Native bottom panel" : project.name + ":" + file.relative_path;
+      return Text(label).Key("fixture-bottom-body");
+    });
   }
 private:
   const hpk::PluginContext& context_;
 };
 
+class Preview final : public fp::EditorProvider {
+public:
+  explicit Preview(const hpk::PluginContext& context) : context_(context) { Record(context_, "preview-create"); }
+  ~Preview() override { Record(context_, "preview-destroy"); }
+  View Content() override {
+    return Scope([] {
+      const auto& preview = UseEnvironment<fp::EditorPreview>();
+      return Text(preview.text ? preview.filename + ":" + *preview.text : "Detached").Key("fixture-preview");
+    });
+  }
+private:
+  const hpk::PluginContext& context_;
+};
+
+class TestCommand final : public fp::CommandProvider {
+public:
+  explicit TestCommand(const hpk::PluginContext& context) : context_(context) { Record(context_, "command-create"); }
+  ~TestCommand() override { Record(context_, "command-destroy"); }
+  fp::CommandResult Execute(const fp::CommandRequest& request) override {
+    if (request.window_id.empty()) return {fp::CommandOutcome::Failed, {}};
+    const auto event = "invoke:" + request.id + ":" + request.project.name + ":" + request.relative_path;
+    Record(context_, event.c_str());
+    return {fp::CommandOutcome::Completed, "Command completed"};
+  }
+private:
+  const hpk::PluginContext& context_;
+};
+
+constexpr auto CommandFactory = hpk::BindExtension<fp::CommandProvider, TestCommand>(fp::Commands);
+constexpr auto PreviewFactory = hpk::BindExtension<fp::EditorProvider, Preview>(fp::EditorProviders);
 constexpr auto BottomFactory = hpk::BindExtension<fp::SidePanel, BottomPanel>(fp::SidePanels);
 constexpr auto EditorFactory = hpk::BindExtension<fp::EditorExtension, ModalEditor>(fp::EditorExtensions);
 constexpr auto SettingsFactory = hpk::BindExtension<fp::SettingsPage, Preferences>(fp::SettingsPages);
 } // namespace
 
-HPK_EXPORT_PLUGIN(Activate, Deactivate, EditorFactory, SettingsFactory, BottomFactory)
+// Each declaration needs its own factory entry, even with a shared implementation.
+HPK_EXPORT_PLUGIN(Activate, Deactivate, EditorFactory, SettingsFactory, BottomFactory, PreviewFactory,
+                  CommandFactory, CommandFactory)

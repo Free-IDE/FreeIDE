@@ -5,10 +5,13 @@
 #include <cmath>
 #include <filesystem>
 #include <iostream>
+#include <regex>
 #include <source_location>
 #include <stdexcept>
 #include <thread>
 
+#include "../src/command_target.h"
+#include "../src/document_content.h"
 #include "../src/drop_copy.h"
 #include "../src/drop_feedback.h"
 #include "../src/file_open.h"
@@ -525,6 +528,20 @@ void FileTreeHorizontalScroll(const File& directory, const char* package_path) {
       sidebar.PerformSemanticAction({SemanticActionKind::Activate, {}});
     }
     ui.Pump(400ms);
+    const auto touch = [&](PointerEventType type, Point point, PointerButton button = PointerButton::None) {
+      ui.SendPointer({.type = type, .pointer_id = 42, .position = point, .device_kind = PointerDeviceKind::Touch,
+                      .changed_button = button, .pressed_buttons = type == PointerEventType::Down ? button : PointerButton::None});
+      ui.Pump(100ms);
+    };
+    const auto painted = [&](std::string_view alpha) {
+      return ui.CaptureSnapshot().ToString().find(alpha) != std::string::npos;
+    };
+    const auto initial_bounds = viewport.One().visible_bounds;
+    const Point blank{initial_bounds.x + 90, initial_bounds.y + initial_bounds.height - 12.0F};
+    touch(PointerEventType::Down, blank, PointerButton::Primary);
+    Check(!painted("alpha=0.200000"), "Touching empty tree space does not paint a press band");
+    touch(PointerEventType::Up, blank, PointerButton::Primary);
+
     const auto project_row = ui.FindSemantics(UiSemanticSelector::Label(project.Name()));
     WaitForFixture(ui, [&] { return project_row.Exists(); });
     project_row.PerformSemanticAction({SemanticActionKind::Activate, {}});
@@ -547,9 +564,6 @@ void FileTreeHorizontalScroll(const File& directory, const char* package_path) {
       ui.SendPointer({.type = type, .pointer_id = 41, .position = point, .device_kind = PointerDeviceKind::Mouse,
                       .changed_button = button, .pressed_buttons = type == PointerEventType::Down ? button : PointerButton::None});
       ui.Pump(16ms);
-    };
-    const auto painted = [&](std::string_view alpha) {
-      return ui.CaptureSnapshot().ToString().find(alpha) != std::string::npos;
     };
     const Point label{bounds.x + 90, y};
     const Point outside{bounds.x + bounds.width + 12, y};
@@ -575,6 +589,27 @@ void FileTreeHorizontalScroll(const File& directory, const char* package_path) {
     mouse(PointerEventType::Move, outside);
     Check(!painted("alpha=0.090000") && !painted("alpha=0.200000"),
           "Leaving the sidebar clears both transient layers");
+    static const std::regex press_rect(
+        R"(\n +rect \{\n +bounds \{\n +x=[^\n]+\n +y=([^\n]+)\n +width=[^\n]+\n +height=([^\n]+)\n +\}\n)"
+        R"( +brush \{\n +kind="solid"\n +color \{\n +red=[^\n]+\n +green=[^\n]+\n +blue=[^\n]+\n +alpha=0\.200000)");
+    const auto press_y = [&] {
+      const auto scene = ui.CaptureSnapshot().ToString();
+      const std::sregex_iterator press(scene.begin(), scene.end(), press_rect);
+      Check(press != std::sregex_iterator{} && std::next(press) == std::sregex_iterator{} &&
+                std::abs(std::stof((*press)[2]) - first_row.height) < 1.0F,
+            "Touch must paint exactly one band of row height");
+      return std::stof((*press)[1]);
+    };
+    touch(PointerEventType::Down, label, PointerButton::Primary);
+    const float first_press_y = press_y();
+    touch(PointerEventType::Cancel, label);
+    Check(!painted("alpha=0.090000") && !painted("alpha=0.200000"),
+          "Canceling a touch clears file tree feedback");
+    const Point next_row{label.x, adjacent.y + adjacent.height / 2};
+    touch(PointerEventType::Down, next_row, PointerButton::Primary);
+    Check(std::abs(press_y() - first_press_y - (adjacent.y - first_row.y)) < 1.0F,
+          "Touching another row moves the press band by the corresponding row offset");
+    touch(PointerEventType::Cancel, next_row);
     const auto right = bounds.x + bounds.width;
     Check(before.x + before.width > right, "The deep row extends horizontally beyond the sidebar");
     const Point position{bounds.x + bounds.width / 2.0F, bounds.y + bounds.height / 2.0F};
@@ -737,6 +772,54 @@ void FindReplaceFlow(const char* package_path, Size viewport) {
   Check(article.One().value == "  🙂\n", "An empty replacement removes the matches");
 }
 
+void DocumentSnapshotFlow(const File& file) {
+  using namespace folio;
+  const auto disk = TextSnapshot::Create("A");
+  Check(file.WriteString(disk->text), "Seed the document snapshot fixture");
+  DocumentContent document(disk);
+  Check(!document.Dirty(disk), "Loaded document shares its initial saved snapshot");
+  document.Publish("AB");
+  const auto saving = document.Snapshot();
+  document.Publish("AB");
+  Check(document.Snapshot() == saving, "Duplicate notifications do not invalidate in-flight previews");
+  document.Publish("ABC");
+  Check(CommitSourceFile(file, disk->text, saving->text).Succeeded() && file.ReadString().Value() == "AB" &&
+            document.Snapshot()->text == "ABC" && document.Dirty(saving),
+        "Saving the captured version must not acknowledge a newer edit");
+  Check(file.WriteString("external"), "Simulate a conflicting disk edit");
+  const auto retry = document.Snapshot();
+  Check(!CommitSourceFile(file, saving->text, retry->text).Succeeded() && file.ReadString().Value() == "external" &&
+            document.Snapshot() == retry && document.Dirty(saving),
+        "An external conflict preserves both versions and the last successful baseline");
+  document.Publish("AB");
+  Check(!document.Dirty(saving) && document.Snapshot()->revision == saving->revision + 2,
+        "Undo restores saved bytes without reusing a revision");
+  DocumentContent draft(TextSnapshot::Create({}));
+  Check(!draft.Dirty(nullptr), "An empty unsaved draft needs no save prompt");
+  draft.Publish("新文档");
+  Check(draft.Dirty(nullptr) && document.Snapshot()->text == "AB", "Draft content is isolated from other documents");
+}
+
+void CapturedCommandTargets() {
+  auto tab = std::make_shared<int>(1);
+  auto file = std::make_shared<std::string>("README.md");
+  const folio::CommandTarget original(tab, file);
+  Check(original.Matches(tab, file), "Unchanged target is still usable");
+  Check(!original.Matches(std::make_shared<int>(1), file), "A reopened tab is not the original tab");
+  Check(!original.Matches(tab, std::make_shared<std::string>(*file)),
+        "Save As must invalidate a pending command even when the filename matches");
+  const std::weak_ptr<std::string> weak_file = file;
+  file.reset();
+  Check(weak_file.expired() && !original.Matches(tab, nullptr),
+        "A released resource must not match an untitled document");
+  const folio::CommandTarget draft(tab, nullptr);
+  Check(draft.Matches(tab, nullptr), "An untitled document can be targeted");
+  const std::weak_ptr<int> weak_tab = tab;
+  tab.reset();
+  Check(weak_tab.expired() && !draft.Matches(nullptr, nullptr),
+        "A pending command never retains a closed tab or matches an empty window");
+}
+
 void PaletteFlow(const char* package_path) {
   const Application app(App, {
       .show_debug_overlay = false,
@@ -804,7 +887,10 @@ int main(int argc, char** argv) {
     SourceFileSaving(directory.Child("source-save"));
     {
       const Application storage([] { return View{}; }, {
-          .application_hooks = {[&](ApplicationContext&) { WorkspaceStorage(directory.Child("store")); }},
+          .application_hooks = {[&](ApplicationContext&) {
+            WorkspaceStorage(directory.Child("store"));
+            DocumentSnapshotFlow(directory.Child("snapshot.txt"));
+          }},
       });
       UiTest ui(storage);
     }
@@ -814,6 +900,7 @@ int main(int argc, char** argv) {
     SourceEditorFlow(argv[1]);
     FindReplaceFlow(argv[1], {360, 640});
     FindReplaceFlow(argv[1], {880, 640});
+    CapturedCommandTargets();
     PaletteFlow(argv[1]);
   } catch (const std::exception& error) {
     (void)directory.DeleteRecursively();

@@ -12,11 +12,25 @@ namespace folio {
 namespace ce = huxerui::codeeditor;
 namespace fp = freeide::plugins;
 
+struct EditorPluginMount::CaretOverrides {
+  ce::CaretShape Latest() const {
+    return values.empty() ? ce::CaretShape::Bar : values.back().second;
+  }
+  void Remove(const Session* session) {
+    std::erase_if(values, [session](const auto& entry) { return entry.first == session; });
+  }
+
+  std::vector<std::pair<const Session*, ce::CaretShape>> values;
+  huxerui::State<ce::CaretShape> effective{ce::CaretShape::Bar};
+};
+
 class EditorPluginMount::Session final : public fp::EditorSession,
     public std::enable_shared_from_this<Session> {
 public:
-  Session(ce::EditorController editor, std::string package, std::weak_ptr<EditorHandle> handle)
-      : editor_(std::move(editor)), package_(std::move(package)), handle_(std::move(handle)) {}
+  Session(ce::EditorController editor, std::string package, std::weak_ptr<EditorHandle> handle,
+      std::shared_ptr<CaretOverrides> caret)
+      : editor_(std::move(editor)), package_(std::move(package)), handle_(std::move(handle)),
+        caret_(std::move(caret)) {}
   bool Alive() const override { return alive_ && editor_.GetDocument().has_value(); }
   bool ReadOnly() const override {
     const auto handle = editor_.GetSettings();
@@ -79,13 +93,36 @@ public:
     RefreshStatuses();
     return true;
   }
+  bool SetCaretShape(fp::EditorCaretShape shape) override {
+    if (!Alive()) return false;
+    ce::CaretShape native_shape;
+    switch (shape) {
+      case fp::EditorCaretShape::Bar: native_shape = ce::CaretShape::Bar; break;
+      case fp::EditorCaretShape::Block: native_shape = ce::CaretShape::Block; break;
+      case fp::EditorCaretShape::Underline: native_shape = ce::CaretShape::Underline; break;
+      default: return false;
+    }
+    if (!ApplyCaretShape(native_shape)) return false;
+    caret_->Remove(this);
+    caret_->values.emplace_back(this, native_shape);
+    caret_->effective = native_shape;
+    return true;
+  }
   std::vector<EditorStatusItem> StatusItems() const {
     (void)status_revision_.Get();
     return status_items_;
   }
   void Invalidate() {
+    if (!alive_) return;
     (void)SetTextInputEnabled(true);
     alive_ = false;
+    const bool owns_caret = !caret_->values.empty() && caret_->values.back().first == this;
+    caret_->Remove(this);
+    if (owns_caret) {
+      const auto shape = caret_->Latest();
+      (void)ApplyCaretShape(shape);
+      caret_->effective = shape;
+    }
     // Destroy plugin callbacks while the mount still owns the extension handle.
     items_.clear();
     status_items_.clear();
@@ -93,6 +130,13 @@ public:
   }
   bool InputEnabled() const { return input_enabled_; }
 private:
+  bool ApplyCaretShape(ce::CaretShape shape) {
+    const auto handle = editor_.GetSettings();
+    auto settings = handle ? handle->Get() : std::nullopt;
+    if (!settings) return false;
+    settings->caret_shape = shape;
+    return handle->Apply(*settings);
+  }
   void RefreshStatuses() {
     std::vector<EditorStatusItem> entries;
     for (const auto& [id, item] : items_) {
@@ -145,16 +189,18 @@ private:
   std::string package_;
   std::weak_ptr<EditorHandle> handle_;
   std::map<std::string, fp::StatusItem, std::less<>> items_;
+  std::shared_ptr<CaretOverrides> caret_;
   std::vector<EditorStatusItem> status_items_;
   huxerui::State<std::uint64_t> status_revision_{0};
   bool alive_ = true;
   bool input_enabled_ = true;
 };
 
-EditorPluginMount::EditorPluginMount(std::shared_ptr<FilePlugins> plugins, ce::EditorController editor) {
+EditorPluginMount::EditorPluginMount(std::shared_ptr<FilePlugins> plugins, ce::EditorController editor)
+    : caret_(std::make_shared<CaretOverrides>()) {
   auto candidates = plugins->CreateEditorExtensions();
   for (auto& [package, candidate] : candidates) {
-    auto session = std::make_shared<Session>(editor, package, candidate);
+    auto session = std::make_shared<Session>(editor, package, candidate, caret_);
     try {
       (*candidate)->Attach(session);
       handles_.push_back(candidate);
@@ -209,6 +255,7 @@ bool EditorPluginMount::TextInputEnabled() const {
   });
 }
 
+ce::CaretShape EditorPluginMount::CaretShape() const { return caret_->effective.Get(); }
 namespace {
 struct SettingsMount {
   std::shared_ptr<SettingsPageHandle> handle;

@@ -29,6 +29,24 @@ History failure(std::string message) {
     return history;
 }
 
+// Returns zero for an invalid scalar or a truncated sequence. A continuation
+// check stops on NUL, so no byte past the string terminator is inspected.
+std::size_t utf8_unit(const char* text) {
+    const auto lead = static_cast<unsigned char>(*text);
+    if (lead < 0x80) return 1;
+    if (lead < 0xc2 || lead > 0xf4) return 0;
+    const std::size_t size = lead <= 0xdf ? 2 : lead <= 0xef ? 3 : 4;
+    for (std::size_t i = 1; i < size; ++i) {
+        const auto next = static_cast<unsigned char>(text[i]);
+        if (next < 0x80 || next > 0xbf || (i == 1 && (
+                (lead == 0xe0 && next < 0xa0) || (lead == 0xed && next > 0x9f) ||
+                (lead == 0xf0 && next < 0x90) || (lead == 0xf4 && next > 0x8f)))) {
+            return 0;
+        }
+    }
+    return size;
+}
+
 // Git permits legacy encodings and malformed byte sequences in metadata.
 // Keep display text bounded and replace invalid UTF-8 without splitting code points.
 std::string display_text(const char* text, std::size_t max_bytes) {
@@ -38,25 +56,8 @@ std::string display_text(const char* text, std::size_t max_bytes) {
     if (!text) return result;
     std::size_t ellipsis_at = 0;
     while (*text) {
-        const auto lead = static_cast<unsigned char>(*text);
-        std::size_t size = 0;
-        if (lead < 0x80) size = 1;
-        else if (lead >= 0xc2 && lead <= 0xdf) size = 2;
-        else if (lead >= 0xe0 && lead <= 0xef) size = 3;
-        else if (lead >= 0xf0 && lead <= 0xf4) size = 4;
-
-        bool valid = size != 0;
-        for (std::size_t i = 1; i < size; ++i) {
-            const auto next = static_cast<unsigned char>(text[i]);
-            if (next < 0x80 || next > 0xbf || (i == 1 && (
-                    (lead == 0xe0 && next < 0xa0) || (lead == 0xed && next > 0x9f) ||
-                    (lead == 0xf0 && next < 0x90) || (lead == 0xf4 && next > 0x8f)))) {
-                valid = false;
-                break;
-            }
-        }
-
-        const std::string_view unit = valid ? std::string_view(text, size) : replacement;
+        const auto size = utf8_unit(text);
+        const std::string_view unit = size ? std::string_view(text, size) : replacement;
         if (result.size() + unit.size() > max_bytes) {
             result.resize(ellipsis_at);
             result += ellipsis;
@@ -64,7 +65,7 @@ std::string display_text(const char* text, std::size_t max_bytes) {
         }
         result += unit;
         if (result.size() + ellipsis.size() <= max_bytes) ellipsis_at = result.size();
-        text += valid ? size : 1;
+        text += size ? size : 1;
     }
     return result;
 }
@@ -174,9 +175,84 @@ private:
     bool truncated_ = false;
 };
 
-} // namespace
+using FilePath = std::vector<std::string>;
 
-History load(const std::filesystem::path& path, std::size_t limit) {
+FilePath split_path(std::string_view path) {
+    if (path.empty() || path.size() > 4096 || path.find('\0') != path.npos ||
+        path.find('\\') != path.npos || (path.size() >= 2 && path[1] == ':' &&
+            ((path[0] >= 'a' && path[0] <= 'z') || (path[0] >= 'A' && path[0] <= 'Z')))) return {};
+
+    FilePath components;
+    while (true) {
+        const auto separator = path.find('/');
+        const auto part = path.substr(0, separator);
+        if (part.empty() || part == "." || part == ".." || components.size() == 256) return {};
+        const auto& name = components.emplace_back(part);
+        for (std::size_t i = 0; i < name.size();) {
+            const auto size = utf8_unit(name.c_str() + i);
+            if (!size) return {};
+            i += size;
+        }
+        if (separator == path.npos) return components;
+        path.remove_prefix(separator + 1);
+    }
+}
+
+struct FileVersion {
+    git_filemode_t mode = GIT_FILEMODE_UNREADABLE;
+    git_oid id{};
+
+    bool operator==(const FileVersion& other) const {
+        return mode == other.mode && (mode == GIT_FILEMODE_UNREADABLE || git_oid_equal(&id, &other.id));
+    }
+};
+
+// An absent file is a valid version. A missing tree object is a repository
+// error, not a deletion. Never resolve paths against the working directory.
+std::optional<FileVersion> file_version(git_repository* repo, const git_commit* commit, const FilePath& path) {
+    auto tree_id = *git_commit_tree_id(commit);
+    for (std::size_t i = 0; i < path.size(); ++i) {
+        git_tree* raw = nullptr;
+        if (git_tree_lookup(&raw, repo, &tree_id) < 0) return std::nullopt;
+        const GitPtr<git_tree, git_tree_free> tree(raw, git_tree_free);
+        const auto* entry = git_tree_entry_byname(tree.get(), path[i].c_str());
+        if (!entry) return FileVersion{};
+        if (i + 1 == path.size()) {
+            if (git_tree_entry_type(entry) != GIT_OBJECT_BLOB) return FileVersion{};
+            return FileVersion{git_tree_entry_filemode(entry), *git_tree_entry_id(entry)};
+        }
+        if (git_tree_entry_type(entry) != GIT_OBJECT_TREE) return FileVersion{};
+        tree_id = *git_tree_entry_id(entry);
+    }
+    return FileVersion{};
+}
+
+enum class Match { Changed, Unchanged, Exhausted, Error };
+
+// Charge both visited commits and their parents, including octopus merges.
+// Exact tree comparisons avoid scanning unrelated paths or loading blob data.
+Match compare_file(git_repository* repo, const git_commit* commit, const FilePath& path, std::size_t& remaining) {
+    if (!remaining) return Match::Exhausted;
+    --remaining;
+    const auto current = file_version(repo, commit, path);
+    if (!current) return Match::Error;
+    const auto parents = git_commit_parentcount(commit);
+    if (!parents) return *current == FileVersion{} ? Match::Unchanged : Match::Changed;
+    for (unsigned int i = 0; i < parents; ++i) {
+        if (!remaining) return Match::Exhausted;
+        --remaining;
+        git_commit* raw = nullptr;
+        if (git_commit_parent(&raw, commit, i) < 0) return Match::Error;
+        const GitPtr<git_commit, git_commit_free> parent(raw, git_commit_free);
+        if (git_oid_equal(git_commit_tree_id(commit), git_commit_tree_id(parent.get()))) continue;
+        const auto previous = file_version(repo, parent.get(), path);
+        if (!previous) return Match::Error;
+        if (*previous != *current) return Match::Changed;
+    }
+    return Match::Unchanged;
+}
+
+History read_history(const std::filesystem::path& path, std::size_t limit, const FilePath* file) {
     if (path.empty()) return failure("Select a local folder to view Git history.");
     std::error_code path_error;
     if (!std::filesystem::is_directory(path, path_error)) {
@@ -202,7 +278,10 @@ History load(const std::filesystem::path& path, std::size_t limit) {
     git_revwalk* walker = nullptr;
     const auto walk_status = git_revwalk_new(&walker, repo.get());
     const GitPtr<git_revwalk, git_revwalk_free> walk(walker, git_revwalk_free);
-    if (walk_status < 0 || git_revwalk_sorting(walk.get(), GIT_SORT_TOPOLOGICAL | GIT_SORT_TIME) < 0) {
+    // Topological sorting preloads the entire reachable DAG. Only the full
+    // repository graph needs that ordering; filtered rows have no graph edges.
+    const unsigned int sorting = file ? GIT_SORT_TIME : GIT_SORT_TOPOLOGICAL | GIT_SORT_TIME;
+    if (walk_status < 0 || git_revwalk_sorting(walk.get(), sorting) < 0) {
         return git_failure("Cannot start reading Git history");
     }
 
@@ -275,21 +354,32 @@ History load(const std::filesystem::path& path, std::size_t limit) {
     }
 
     Graph graph;
+    std::size_t remaining = 20'000;
     while (true) {
         git_oid id{};
         const auto status = git_revwalk_next(&id, walk.get());
         if (status == GIT_ITEROVER) break;
         if (status < 0) return git_failure("Cannot read Git history");
-        if (history.rows.size() == limit) {
-            history.truncated = true;
-            if (history.rows.empty()) history.empty_reason = "The Git history display limit is zero.";
-            break;
-        }
 
         git_commit* raw_commit = nullptr;
         const auto commit_status = git_commit_lookup(&raw_commit, repo.get(), &id);
         const GitPtr<git_commit, git_commit_free> commit(raw_commit, git_commit_free);
         if (commit_status < 0) return git_failure("Cannot read Git commit " + oid_string(&id));
+
+        if (file) {
+            const auto match = compare_file(repo.get(), commit.get(), *file, remaining);
+            if (match == Match::Error) return git_failure("Cannot compare Git file at " + oid_string(&id));
+            if (match == Match::Unchanged) continue;
+            if (match == Match::Exhausted) {
+                history.truncated = true;
+                break;
+            }
+        }
+        if (history.rows.size() == limit) {
+            history.truncated = true;
+            if (history.rows.empty()) history.empty_reason = "The Git history display limit is zero.";
+            break;
+        }
 
         Row row;
         row.id = oid_string(&id);
@@ -308,12 +398,28 @@ History load(const std::filesystem::path& path, std::size_t limit) {
                 return a.name < b.name;
             });
         }
-        graph.append(row, commit.get());
+        if (!file) graph.append(row, commit.get());
         history.rows.push_back(std::move(row));
     }
-    history.lane_count = graph.width();
+    if (file && history.rows.empty() && history.empty_reason.empty()) {
+        history.empty_reason = history.truncated ? "No file changes found before the Git history scan limit."
+                                                 : "No commits changed this path on HEAD or any branch.";
+    }
+    history.lane_count = file && !history.rows.empty() ? 1 : graph.width();
     history.graph_truncated = graph.truncated();
     return history;
+}
+
+} // namespace
+
+History load(const std::filesystem::path& path, std::size_t limit) {
+    return read_history(path, limit, nullptr);
+}
+
+History load_file(const std::filesystem::path& repository, std::string_view relative_path, std::size_t limit) {
+    const auto file = split_path(relative_path);
+    if (file.empty()) return failure("Select a file with a valid repository-relative UTF-8 path.");
+    return read_history(repository, limit, &file);
 }
 
 } // namespace git_history

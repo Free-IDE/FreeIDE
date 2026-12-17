@@ -28,9 +28,12 @@ public:
   // Reading during composition subscribes to each session's reactive entries.
   std::vector<EditorStatusItem> StatusItems() const;
   bool TextInputEnabled() const;
+  huxerui::codeeditor::CaretShape CaretShape() const;
   void Detach();
 private:
   class Session;
+  struct CaretOverrides;
+  std::shared_ptr<CaretOverrides> caret_;
   std::vector<std::shared_ptr<Session>> sessions_;
   std::vector<std::shared_ptr<EditorHandle>> handles_;
 };

@@ -8,7 +8,10 @@
   "extensions": [
     {
       "point": "freeide.side-panels",
-      "metadata": {"id": "history", "title": "Git", "side": "left", "icon": "code"}
+      "metadata": {
+        "id": "history", "title": "Git", "side": "left", "icon": "code",
+        "fileCommand": {"title": "Show Git file history", "titleZh": "查看文件的 Git 历史"}
+      }
     }
   ]
 }

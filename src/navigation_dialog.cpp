@@ -8,6 +8,9 @@ namespace folio {
 namespace l10n = app::strings;
 namespace {
 std::string Fold(std::string text) {
+  const auto begin = text.find_first_not_of(" \t\n\r");
+  if (begin == text.npos) return {};
+  text = text.substr(begin, text.find_last_not_of(" \t\n\r") - begin + 1);
   for (char& c : text) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
   return text;
 }
@@ -32,14 +35,17 @@ View NavigationDialog(DialogContext context, StringVariant title, std::vector<Na
           return Fold(resources->GetString(keyword)).find(search) != std::string::npos;
         })) matches.push_back(i);
   }
-  auto active = std::ranges::find_if(matches, [&](std::size_t i) { return pages[i].id == selected.Get(); });
-  const auto index = active != matches.end() ? *active : matches.empty() ? pages.size() : matches.front();
+  // Filtering must not instantiate a matched plugin or discard a draft on the current page.
+  const auto active = std::ranges::find(pages, selected.Get(), &NavigationPage::id);
+  const auto index = active == pages.end() ? std::size_t{0} : static_cast<std::size_t>(active - pages.begin());
   std::vector<View> links;
+  if (matches.empty()) links.push_back(Text(l10n::no_matches, TextRole::Label)
+      .With(Foreground(colors.on_surface_variant), Semantics{.live_region = SemanticLiveRegion::Polite}));
   for (auto i : matches) {
     const auto& page = pages[i];
     const bool current = i == index;
     links.push_back(Row{Text(page.title, TextRole::Label)}
-        .With(Frame{.min_height = 36.0F}, Padding(EdgeInsets::Symmetric(10.0F, 5.0F)),
+        .With(Frame{.min_height = compact ? 44.0F : 36.0F}, Padding(EdgeInsets::Symmetric(10.0F, 5.0F)),
               CrossAlign(CrossAxisAlignment::Center), CornerRadius(5.0F),
               Background(current ? colors.primary_container : Color::Transparent()),
               Foreground(current ? colors.on_primary_container : colors.on_surface),
@@ -53,7 +59,9 @@ View NavigationDialog(DialogContext context, StringVariant title, std::vector<Na
       .With(Semantics{.identifier = "navigation-search"}).Key("navigation-search-field");
   View navigation;
   if (compact) {
-    navigation = Column{std::move(search_field), Flow{std::move(links)}.With(Spacing(4.0F))}
+    auto tabs = ScrollView(Row{std::move(links)}.With(Spacing(4.0F), CrossAlign(CrossAxisAlignment::Center)))
+        .ScrollAxis(Axis::Horizontal).With(ScrollBar()).Key("navigation-tabs");
+    navigation = Column{std::move(search_field), std::move(tabs)}
         .With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch));
   } else {
     navigation = Column{std::move(search_field),

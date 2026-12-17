@@ -20,4 +20,14 @@ struct ProjectContext {
   bool operator==(const ProjectContext&) const = default;
 };
 
+// Optional, host-supplied context for a side panel's declared fileCommand.
+// Empty when opened from the rail. Paths are relative to the paired project,
+// not native paths or additional filesystem grants. Keep ProjectContext ABI stable.
+struct PanelFileContext {
+  std::string relative_path;
+
+  static PanelFileContext Default() { return {}; }
+  bool operator==(const PanelFileContext&) const = default;
+};
+
 } // namespace freeide::plugins

@@ -1,3 +1,5 @@
+#include "command_target.h"
+#include "document_content.h"
 #include "workbench.h"
 #include "source_save.h"
 
@@ -38,6 +40,7 @@
 #ifdef FREEIDE_HAS_PLUGINKIT
 #include <array>
 #include <random>
+#include "panel_file_targets.h"
 #include "plugin_install_ui.h"
 #include "web_url.h"
 #include <freeide_file_handler.h>
@@ -159,7 +162,7 @@ std::string LocationLabel(const DocumentFile& file) {
 
 struct SavedDocument {
   Target target;
-  std::string text;
+  TextSnapshot::Ptr content;
   bool plugin_preview = false;
 };
 
@@ -169,7 +172,10 @@ using Entry = std::shared_ptr<FolderEntry>;
 struct DocumentTab {
   DocumentId id;
   std::string draft_name;
-  State<std::string> text;
+  DocumentContent content;
+#ifdef FREEIDE_HAS_DESKTOP_PLUGINS
+  State<std::string> preview_provider{std::string{}};
+#endif
   State<std::shared_ptr<const SavedDocument>> saved;
   State<Entry> source_folder{Entry{}};
   State<bool> saving{false};
@@ -179,7 +185,9 @@ struct DocumentTab {
   State<std::optional<WorkspaceTabRecord>> unresolved{std::nullopt};
   std::vector<std::string> source_relative;
   DocumentTab(DocumentId id, std::string name, std::string text, std::shared_ptr<const SavedDocument> original)
-      : id(id), draft_name(std::move(name)), text(std::move(text)), saved(std::move(original)) {}
+      : id(id), draft_name(std::move(name)),
+        content(original ? original->content : TextSnapshot::Create(std::move(text))),
+        saved(std::move(original)) {}
 
   std::string Name() const {
     const auto& original = saved.Get();
@@ -188,7 +196,7 @@ struct DocumentTab {
 
   bool Dirty() const {
     const auto& original = saved.Get();
-    return text.Get() != (original ? std::string_view(original->text) : std::string_view{});
+    return content.Dirty(original ? original->content : nullptr);
   }
 
   bool Busy() const { return saving.Get(); }
@@ -338,6 +346,9 @@ struct Workspace {
   State<std::string> left_panel{std::string{}};
   State<std::string> right_panel{std::string{}};
   State<std::string> bottom_panel{std::string{}};
+#ifdef FREEIDE_HAS_PLUGINKIT
+  State<PanelFileTargets> panel_files{PanelFileTargets{}};
+#endif
   State<bool> prefer_right_panel{false};
   State<bool> picking{false};
   State<bool> showing_open_issues{false};
@@ -588,6 +599,7 @@ enum class ChildKind { File, Folder };
 
 struct SaveRequest {
   Tab tab;
+  TextSnapshot::Ptr snapshot;
   std::function<void(bool)> complete;
 };
 
@@ -614,6 +626,20 @@ struct OpenedDocument {
 
 using OpenResult = std::variant<OpenedDocument, OpenFailure>;
 using LoadedDocument = std::variant<std::shared_ptr<const SavedDocument>, OpenFailure>;
+
+Target CommandResource(const Tab& tab) {
+  return tab && tab->saved.Get() ? tab->saved.Get()->target : nullptr;
+}
+
+CommandTarget CaptureTarget(const Workspace& workspace) {
+  const auto tab = workspace.Selected();
+  return {tab, CommandResource(tab)};
+}
+
+bool StillCurrent(const Workspace& workspace, const CommandTarget& target) {
+  const auto tab = workspace.Selected();
+  return target.Matches(tab, CommandResource(tab));
+}
 
 #ifdef FREEIDE_HAS_PLUGINKIT
 struct PluginSourceSnapshot;
@@ -642,8 +668,17 @@ public:
     return !workspace->picking.Get() && !workspace->closing.Get() &&
         !workspace->showing_open_issues.Get();
   }
-  bool CanExecute(FolioCommand command) const;
-  void Execute(FolioCommand command, bool keyboard = false) const;
+  bool CanExecute(FolioCommand command, const CommandTarget& target) const;
+  bool CanExecute(FolioCommand command) const {
+    return CanExecute(command, CaptureTarget(*workspace));
+  }
+  void Execute(FolioCommand command, const CommandTarget& target, bool keyboard = false) const;
+  void Execute(FolioCommand command, bool keyboard = false) const {
+    Execute(command, CaptureTarget(*workspace), keyboard);
+  }
+#ifdef FREEIDE_HAS_DESKTOP_PLUGINS
+  void ReportCommandResult(const freeide::plugins::CommandResult& result) const;
+#endif
   void NewDocument(bool sample = false) const;
   void NewWindow() const;
   void ShowSettings(std::string page = "appearance-options") const;
@@ -705,13 +740,12 @@ private:
 
   void StartSave(Tab tab, WriteKind kind, std::function<void(bool)> complete = {}) const;
   void FinishSave(const Save& request, bool saved) const;
-  void MarkSaved(const Save& request, Target target, std::string text) const;
+  void MarkSaved(const Save& request, Target target) const;
   void ChooseOutput(Save request, std::string message = {}) const;
   void WriteNew(Save request, std::string name) const;
   void SaveOriginal(Save request) const;
-  void ChooseOriginalFolder(Save request, std::shared_ptr<const SavedDocument> original, std::string text) const;
-  Task<void> WriteOriginalFile(Save request, std::shared_ptr<const SavedDocument> original, Target target,
-                               std::string text) const;
+  void ChooseOriginalFolder(Save request, std::shared_ptr<const SavedDocument> original) const;
+  Task<void> WriteOriginalFile(Save request, std::shared_ptr<const SavedDocument> original, Target target) const;
   void OfferSaveAs(Save request, std::string message) const;
 
   void ShowChoices(StringVariant title, StringVariant message, std::vector<Choice> choices,
@@ -722,24 +756,25 @@ private:
   void CancelClose() const;
 };
 
-bool WorkbenchActions::CanExecute(FolioCommand command) const {
-  if (!Available()) {
+bool WorkbenchActions::CanExecute(FolioCommand command, const CommandTarget& target) const {
+  if (!window.IsOpen() || !Available()) {
     return false;
   }
   const auto tab = workspace->Selected();
+  const auto ready = [&] { return tab && target.Matches(tab, CommandResource(tab)) && !tab->unresolved.Get(); };
   switch (command) {
   case FolioCommand::OpenFile:
     return picker->CanOpenFiles();
   case FolioCommand::Save:
-    return tab && !tab->IsReadOnly() && !tab->unresolved.Get() && !tab->Busy() &&
+    return ready() && !tab->IsReadOnly() && !tab->Busy() &&
         (tab->saved.Get() || picker->CanOpenDirectories(true) || picker->CanSaveFiles());
   case FolioCommand::SaveAs:
-    return tab && !tab->unresolved.Get() && !tab->Busy() &&
+    return ready() && !tab->Busy() &&
         (picker->CanOpenDirectories(true) || picker->CanSaveFiles());
   case FolioCommand::Find:
-    return tab && !tab->unresolved.Get();
+    return ready();
   case FolioCommand::FindReplace:
-    return tab && !tab->unresolved.Get() && !tab->IsReadOnly();
+    return ready() && !tab->IsReadOnly();
   case FolioCommand::OpenCommandPalette:
     return !workspace->palette_open;
   case FolioCommand::NewDocument:
@@ -750,8 +785,8 @@ bool WorkbenchActions::CanExecute(FolioCommand command) const {
   return false;
 }
 
-void WorkbenchActions::Execute(FolioCommand command, bool keyboard) const {
-  if (!CanExecute(command)) {
+void WorkbenchActions::Execute(FolioCommand command, const CommandTarget& target, bool keyboard) const {
+  if (!CanExecute(command, target)) {
     return;
   }
   switch (command) {
@@ -796,21 +831,223 @@ void WorkbenchActions::Execute(FolioCommand command, bool keyboard) const {
   }
 }
 
+#ifdef FREEIDE_HAS_PLUGINKIT
+freeide::plugins::ProjectContext ProjectForRoot(const Workspace& workspace, const Entry& root);
+
+FolderDocumentLocation FileLocation(const Tab& tab) {
+  const auto file = CommandResource(tab);
+  return file && !tab->unresolved.Get() ? TabFolderLocation(tab, file) : FolderDocumentLocation{};
+}
+
+std::string PanelPath(const std::vector<std::string>& components) {
+  std::string path;
+  for (const auto& component : components) {
+    if (component.empty() || component == "." || component == ".." ||
+        component.find_first_of("/\\") != component.npos || component.find('\0') != component.npos) return {};
+    if (!path.empty()) path += '/';
+    path += component;
+  }
+  return path;
+}
+
+void SelectPanel(const WorkbenchActions& actions, freeide::plugins::SidePanelSide side,
+                 const std::string& id, PanelSelection selection = {}) {
+  using freeide::plugins::SidePanelSide;
+  const auto& workspace = actions.workspace;
+  workspace->panel_files.Update([&](PanelFileTargets& files) { files.Select(side, std::move(selection)); });
+  switch (side) {
+    case SidePanelSide::Bottom: workspace->bottom_panel = id; break;
+    case SidePanelSide::Left:
+      workspace->left_panel = id;
+      actions.sidebar_open = !id.empty();
+      workspace->prefer_right_panel = false;
+      break;
+    case SidePanelSide::Right:
+      workspace->right_panel = id;
+      workspace->prefer_right_panel = !id.empty();
+      break;
+  }
+  actions.folio->Persist(*workspace);
+}
+
+using freeide::plugins::CommandOrigin;
+
+#ifdef FREEIDE_HAS_DESKTOP_PLUGINS
+void WorkbenchActions::ReportCommandResult(const freeide::plugins::CommandResult& result) const {
+  using freeide::plugins::CommandOutcome;
+  if (!window.IsOpen() || result.outcome == CommandOutcome::Cancelled) return;
+  if (!result.message.empty()) Status({}, result.message);
+  else if (result.outcome == CommandOutcome::Failed) Status({}, l10n::plugin_command_failed);
+  else if (result.outcome == CommandOutcome::Unavailable) Status({}, l10n::unavailable_here);
+}
+
+void AppendPluginCommands(std::vector<PaletteAction>& commands, const WorkbenchActions& actions,
+                          CommandOrigin origin, const std::function<bool()>& valid,
+                          freeide::plugins::ProjectContext project = {}, std::string path = {}) {
+  const auto plugins = actions.folio->file_plugins;
+  if (!plugins) return;
+  const auto revision = plugins->revision.Get();
+  const bool chinese = actions.resources->Configuration().locale.LanguageTag().starts_with("zh");
+  for (const auto& info : plugins->CommandsFor(origin, !path.empty())) {
+    freeide::plugins::CommandRequest request{info.id, actions.workspace->id, origin, project, path};
+    const auto enabled = [actions, plugins, valid, revision] {
+      const auto work = plugins->package_work.Get();
+      return actions.window.IsOpen() && actions.Available() && plugins->ready.Get() &&
+          plugins->revision.Get() == revision &&
+          (work == FilePlugins::PackageWork::Idle || work == FilePlugins::PackageWork::Inspecting) && valid();
+    };
+    const auto execute = [actions, plugins, enabled, revision, request = std::move(request)] {
+      if (!enabled()) return;
+      actions.ReportCommandResult(plugins->ExecuteCommand(request, revision));
+    };
+    const bool translated = chinese && !info.title_zh.empty();
+    commands.push_back({info.id, translated ? info.title_zh : info.title,
+                        translated ? info.title : info.title_zh, enabled, execute,
+                        [plugins, settings = actions.folio->settings, id = info.id] {
+                          return plugins->ShortcutFor(id, *settings->Bindings());
+                        }});
+  }
+}
+#endif
+
+// Capture immutable host metadata only. Search and menu construction must not
+// instantiate a panel or run a plugin callback. Recheck grants on dispatch.
+std::vector<PaletteAction> FileActions(const WorkbenchActions& actions, const FolderDocumentLocation& location,
+                                       std::function<bool()> source_valid, CommandOrigin origin = CommandOrigin::Tree) {
+  const auto plugins = actions.folio->file_plugins;
+  const auto& root = location.root;
+  if (!plugins || !root || !root->mounted.Get() || !root->directory || !plugins->ready.Get()) return {};
+  const auto project = ProjectForRoot(*actions.workspace, root);
+  const auto path = PanelPath(location.path);
+  if (project.id.empty() || path.empty()) return {};
+  const bool chinese = actions.resources->Configuration().locale.LanguageTag().starts_with("zh");
+  const auto revision = plugins->revision.Get();
+  const auto available = [actions, plugins, revision, source_valid = std::move(source_valid),
+                          weak_root = std::weak_ptr(root), project_id = project.id] {
+    const auto root = weak_root.lock();
+    const auto work = plugins->package_work.Get();
+    return actions.window.IsOpen() && actions.Available() && plugins->ready.Get() &&
+        (work == FilePlugins::PackageWork::Idle || work == FilePlugins::PackageWork::Inspecting) &&
+        plugins->revision.Get() == revision && root && root->mounted.Get() && root->directory &&
+        std::ranges::find(actions.workspace->folders.Get(), root) != actions.workspace->folders->end() &&
+        ProjectForRoot(*actions.workspace, root).id == project_id && source_valid();
+  };
+  std::vector<PaletteAction> commands;
+#ifdef FREEIDE_HAS_DESKTOP_PLUGINS
+  AppendPluginCommands(commands, actions, origin, available, project, path);
+  if (origin == CommandOrigin::FileMenu && actions.application.SupportsMultipleWindows()) return commands;
+#endif
+  for (const auto& panel : plugins->SidePanels()) {
+    if (!panel.file_command || (actions.modal_sidebar && panel.side != freeide::plugins::SidePanelSide::Bottom)) continue;
+    const auto& label = *panel.file_command;
+    PanelSelection selection{panel.id, project.id, path, revision};
+    commands.push_back({panel.id + ":file", label.Label(chinese), label.Label(!chinese), available,
+        [actions, available, selection = std::move(selection), side = panel.side, root_id = root->id] {
+          if (!available()) return;
+          actions.workspace->active_project = root_id;
+          SelectPanel(actions, side, selection.panel_id, selection);
+        }});
+  }
+  return commands;
+}
+
+std::vector<PaletteAction> TabFileActions(const WorkbenchActions& actions, const Tab& tab, CommandOrigin origin) {
+  if (!tab) return {};
+  const auto location = FileLocation(tab);
+  const CommandTarget original(tab, CommandResource(tab));
+  return FileActions(actions, location, [workspace = actions.workspace, original, id = tab->id, origin,
+                                         root = std::weak_ptr(location.root), path = location.path] {
+    const auto current = workspace->Panel(PanelId(id));
+    if (!current || (origin != CommandOrigin::Tab && workspace->Selected() != current) ||
+        !original.Matches(current, CommandResource(current))) return false;
+    const auto next = FileLocation(current);
+    return next.root == root.lock() && next.path == path;
+  }, origin);
+}
+
+#ifdef FREEIDE_HAS_DESKTOP_PLUGINS
+std::vector<PaletteAction> PreviewActions(const WorkbenchActions& actions, const Tab& tab, bool require_active) {
+  const auto plugins = actions.folio->file_plugins;
+  if (!plugins || !tab || tab->IsReadOnly() || tab->unresolved.Get()) return {};
+  const auto revision = plugins->revision.Get();
+  const CommandTarget target(tab, CommandResource(tab));
+  std::vector<PaletteAction> commands;
+  for (const auto& provider : plugins->ProvidersFor(tab->Name())) {
+    const auto enabled = [actions, plugins, revision, target, require_active, id = tab->id] {
+      const auto current = actions.workspace->Panel(PanelId(id));
+      const auto work = plugins->package_work.Get();
+      return current && actions.window.IsOpen() && actions.Available() &&
+          (!require_active || actions.workspace->Selected() == current) &&
+          target.Matches(current, CommandResource(current)) && !current->IsReadOnly() && !current->unresolved.Get() &&
+          plugins->ready.Get() && plugins->revision.Get() == revision &&
+          (work == FilePlugins::PackageWork::Idle || work == FilePlugins::PackageWork::Inspecting);
+    };
+    commands.push_back({provider.id + ":preview", provider.title, provider.id, enabled,
+        [actions, enabled, id = tab->id, provider_id = provider.id] {
+          if (!enabled()) return;
+          const auto current = actions.workspace->Panel(PanelId(id));
+          if (actions.workspace->Selected() != current) actions.Select(current);
+          current->preview_provider = provider_id;
+        }});
+  }
+  return commands;
+}
+#endif
+
+std::vector<PaletteAction> DocumentActions(const WorkbenchActions& actions, const Tab& tab, CommandOrigin origin) {
+  auto commands = TabFileActions(actions, tab, origin);
+#ifdef FREEIDE_HAS_DESKTOP_PLUGINS
+  if (origin == CommandOrigin::Palette || origin == CommandOrigin::FileMenu) {
+    AppendPluginCommands(commands, actions, origin, [] { return true; });
+  }
+  if (origin == CommandOrigin::FileMenu && actions.application.SupportsMultipleWindows()) return commands;
+  auto previews = PreviewActions(actions, tab, origin != CommandOrigin::Tab);
+  commands.insert(commands.end(), std::make_move_iterator(previews.begin()), std::make_move_iterator(previews.end()));
+#endif
+  return commands;
+}
+
+#ifdef FREEIDE_HAS_DESKTOP_PLUGINS
+// Enter via the focused editor's key route, never from an unrelated text field.
+bool ExecuteCommandShortcut(const WorkbenchActions& actions, const Tab& tab, const KeyEvent& event) {
+  const auto& plugins = actions.folio->file_plugins;
+  if (!plugins || actions.workspace->palette_open || actions.workspace->Selected() != tab) return false;
+  const auto& bindings = actions.folio->settings->Bindings();
+  const auto id = plugins->ShortcutOwner({event.key, event.modifiers}, *bindings);
+  if (id.empty()) return false;
+
+  // Use the same validated target as a palette invocation. Never re-route a
+  // missing file target to a different document or use a stale plugin handle.
+  const auto commands = DocumentActions(actions, tab, CommandOrigin::Palette);
+  const auto found = std::ranges::find(commands, id, &PaletteAction::id);
+  if (found == commands.end() || !found->enabled()) return false;
+  if (!event.repeat) found->execute();
+  return true;
+}
+#endif
+
+void AppendFileActions(std::vector<MenuEntry>& entries, std::vector<PaletteAction> commands) {
+  if (commands.empty()) return;
+  entries.emplace_back(MenuSection{});
+  for (auto& command : commands) {
+    entries.emplace_back(MenuItem(command.label, std::move(command.execute)).Enabled(command.enabled()));
+  }
+}
+#endif
+
 void WorkbenchActions::ShowCommandPalette(bool keyboard) const {
-  const auto tab = workspace->Selected();
-  const auto current = [workspace = workspace, window = window, tab] {
-    return window.IsOpen() && workspace->Selected() == tab;
+  const auto target = CaptureTarget(*workspace);
+  const auto current = [workspace = workspace, window = window, target] {
+    return window.IsOpen() && StillCurrent(*workspace, target);
   };
-  const auto state = [self = *this, current](const ShortcutCommand& entry) -> CommandState {
-    return {current() && self.CanExecute(entry.command)};
+  const auto state = [self = *this, target](const ShortcutCommand& entry) -> CommandState {
+    return {self.CanExecute(entry.command, target)};
   };
-  const auto invoke = [self = *this, state, current](const ShortcutCommand& entry) -> std::function<void()> {
+  const auto invoke = [self = *this, state, target](const ShortcutCommand& entry) -> std::function<void()> {
     if (!state(entry).enabled) {
       return {};
     }
-    return [self, current, command = entry.command] {
-      if (current()) self.Execute(command);
-    };
+    return [self, target, command = entry.command] { self.Execute(command, target); };
   };
   const CommandPaletteOptions options{
       .initial_focus = palette_focus,
@@ -823,6 +1060,9 @@ void WorkbenchActions::ShowCommandPalette(bool keyboard) const {
           opener.RequestFocus();
         }
       },
+#ifdef FREEIDE_HAS_PLUGINKIT
+      .actions = DocumentActions(*this, workspace->Selected(), CommandOrigin::Palette),
+#endif
   };
   dialog.Show([options](DialogContext context) { return CommandPalette(context, options); },
               {.initial_focus = palette_focus});
@@ -1128,7 +1368,7 @@ Task<LoadedDocument> LoadDocument(Target target, const FolioState& folio) {
     try {
       while (!plugins->ready.Get()) co_await Delay(10ms);
       if (auto preview = co_await plugins->Open(target->reference)) {
-        co_return std::make_shared<const SavedDocument>(SavedDocument{target, std::move(*preview), true});
+        co_return std::make_shared<const SavedDocument>(SavedDocument{target, TextSnapshot::Create(std::move(*preview)), true});
       }
     } catch (const std::exception& error) {
       co_return OpenFailure{target, error.what()};
@@ -1138,11 +1378,11 @@ Task<LoadedDocument> LoadDocument(Target target, const FolioState& folio) {
   auto resolved = co_await ResolveFileOpen(target->reference);
   if (!resolved.Succeeded()) co_return OpenFailure{target, resolved.Error().message};
   if (!resolved.Value()) co_return OpenFailure{.target = target, .system_open = true};
-  co_return std::make_shared<const SavedDocument>(SavedDocument{target, std::move(*resolved.Value())});
+  co_return std::make_shared<const SavedDocument>(SavedDocument{target, TextSnapshot::Create(std::move(*resolved.Value()))});
 }
 
 void SetRestoredDocument(const Tab& tab, std::shared_ptr<const SavedDocument> original, const Entry& folder) {
-  tab->text = original->text;
+  tab->content = DocumentContent(original->content);
   tab->saved = std::move(original);
   tab->source_folder = folder;
   if (folder) tab->source_relative = tab->unresolved.Get()->relative;
@@ -1182,7 +1422,7 @@ Task<OpenResult> WorkbenchActions::OpenTarget(Target target, const Entry& source
       }
     }
   }
-  co_return OpenedDocument{workspace, AddTab(target->Name(), original->text, original, source_folder)};
+  co_return OpenedDocument{workspace, AddTab(target->Name(), {}, original, source_folder)};
 }
 
 Task<void> WorkbenchActions::OpenTargets(std::vector<Target> targets, Entry source_folder, std::string recent_id,
@@ -2299,7 +2539,9 @@ void WorkbenchActions::StartSave(Tab tab, WriteKind kind, std::function<void(boo
     }
     return;
   }
-  auto request = std::make_shared<SaveRequest>(SaveRequest{std::move(tab), std::move(complete)});
+  // Authorization, retries and Save As all belong to the same user request.
+  const auto snapshot = tab->content.Snapshot();
+  auto request = std::make_shared<SaveRequest>(SaveRequest{std::move(tab), snapshot, std::move(complete)});
   request->tab->saving = true;
   Status({}, {});
   Status(request->tab, {});
@@ -2315,16 +2557,17 @@ void WorkbenchActions::FinishSave(const Save& request, bool saved) const {
   ContinueClose();
 }
 
-void WorkbenchActions::MarkSaved(const Save& request, Target target, std::string text) const {
+void WorkbenchActions::MarkSaved(const Save& request, Target target) const {
   const auto& original = request->tab->saved.Get();
   if (original && !SameFile(original->target, target)) {
     request->tab->source_folder = nullptr;
     request->tab->source_relative.clear();
   }
-  request->tab->saved = std::make_shared<const SavedDocument>(SavedDocument{target, std::move(text)});
+  request->tab->saved = std::make_shared<const SavedDocument>(SavedDocument{target, request->snapshot});
   folio->Remember({{{}, target->Name(), folio->Location(target->reference), RecentKind::File}, target, {}});
   folio->Persist(*workspace);
-  Status(request->tab, StringVariant::Format(l10n::saved_document, request->tab->Name()));
+  if (request->tab->Dirty()) Status(request->tab, l10n::new_changes_need_saving);
+  else Status(request->tab, StringVariant::Format(l10n::saved_document, request->tab->Name()));
   FinishSave(request, true);
 }
 
@@ -2364,7 +2607,7 @@ void WorkbenchActions::WriteNew(Save request, std::string name) const {
   const auto extension = name.rfind('.');
   const auto suffix = extension == name.npos || extension == 0 ? std::string{} : name.substr(extension);
   const auto staged = temporary.Child(UniqueName("freeide-save-") + suffix);
-  const auto text = request->tab->text.Get();
+  const auto& text = request->snapshot->text;
   const auto failed = [self = *this, request, staged](std::string message) {
     (void)staged.Delete();
     self.Status(request->tab, std::move(message));
@@ -2389,14 +2632,14 @@ void WorkbenchActions::WriteNew(Save request, std::string name) const {
     }, failed);
     return;
   }
-  Launch(true, [self = *this, request, temporary, staged, name = std::move(name), text]() mutable -> Task<void> {
+  Launch(true, [self = *this, request, temporary, staged, name = std::move(name)]() -> Task<void> {
     const auto reference = co_await self.picker->OpenDirectoryAsync(true);
     if (!reference) {
       self.FinishSave(request, false);
       co_return;
     }
     const FileSource parent(*reference);
-    if (!(co_await temporary.CreateDirectoriesAsync()) || !(co_await staged.WriteStringAsync(text))) {
+    if (!(co_await temporary.CreateDirectoriesAsync()) || !(co_await staged.WriteStringAsync(request->snapshot->text))) {
       (void)co_await staged.DeleteAsync();
       self.Status(request->tab, l10n::prepare_document_failed);
       self.FinishSave(request, false);
@@ -2410,7 +2653,7 @@ void WorkbenchActions::WriteNew(Save request, std::string name) const {
     }
     auto target = std::make_shared<DocumentFile>(DocumentFile{std::move(copied.Value()), parent, {}});
     target->identity = co_await LocalIdentity(target->reference);
-    self.MarkSaved(request, std::move(target), std::move(text));
+    self.MarkSaved(request, std::move(target));
   }, failed);
 }
 
@@ -2429,23 +2672,21 @@ void WorkbenchActions::SaveOriginal(Save request) const {
     FinishSave(request, true);
     return;
   }
-  auto text = request->tab->text.Get();
   const auto& target = original->target;
   if (!target->reference.AsFile()) {
     OfferSaveAs(request, resources->GetString(l10n::provider_cannot_replace));
     return;
   }
   if (!target->reference.CanWrite()) {
-    ChooseOriginalFolder(request, original, std::move(text));
+    ChooseOriginalFolder(request, original);
     return;
   }
-  Launch(false, [self = *this, request, original, text = std::move(text)]() mutable -> Task<void> {
-    co_await self.WriteOriginalFile(request, original, original->target, std::move(text));
+  Launch(false, [self = *this, request, original]() -> Task<void> {
+    co_await self.WriteOriginalFile(request, original, original->target);
   }, [self = *this, request](std::string error) { self.OfferSaveAs(request, std::move(error)); });
 }
 
-void WorkbenchActions::ChooseOriginalFolder(Save request, std::shared_ptr<const SavedDocument> original,
-                                           std::string text) const {
+void WorkbenchActions::ChooseOriginalFolder(Save request, std::shared_ptr<const SavedDocument> original) const {
   if (!picker->CanOpenDirectories(true)) {
     OfferSaveAs(request, resources->GetString(l10n::original_needs_folder));
     return;
@@ -2454,8 +2695,8 @@ void WorkbenchActions::ChooseOriginalFolder(Save request, std::shared_ptr<const 
       StringVariant::Format(l10n::authorize_original_folder_hint, request->tab->Name()), {
       {l10n::cancel, [self = *this, request] { self.FinishSave(request, false); }},
       {l10n::save_as_menu, [self = *this, request] { self.OfferSaveAs(request, {}); }, ChoiceTone::Secondary},
-      {l10n::choose_folder, [self = *this, request, original, text = std::move(text)] {
-        self.Launch(true, [self, request, original, text]() mutable -> Task<void> {
+      {l10n::choose_folder, [self = *this, request, original] {
+        self.Launch(true, [self, request, original]() -> Task<void> {
           const auto folder = co_await self.picker->OpenDirectoryAsync(true);
           if (!folder) {
             self.FinishSave(request, false);
@@ -2473,26 +2714,26 @@ void WorkbenchActions::ChooseOriginalFolder(Save request, std::shared_ptr<const 
           }
           auto target = std::make_shared<DocumentFile>(
               DocumentFile{std::move(file.Value()), folder, original->target->identity});
-          co_await self.WriteOriginalFile(request, original, std::move(target), std::move(text));
+          co_await self.WriteOriginalFile(request, original, std::move(target));
         }, [self, request](std::string error) { self.OfferSaveAs(request, std::move(error)); });
       }, ChoiceTone::Primary},
   });
 }
 
 
-Task<void> WorkbenchActions::WriteOriginalFile(Save request, std::shared_ptr<const SavedDocument> original,
-                                              Target target, std::string text) const {
+Task<void> WorkbenchActions::WriteOriginalFile(Save request, std::shared_ptr<const SavedDocument> original, Target target) const {
   const auto local = target->reference.AsFile();
   if (!local || !target->reference.CanWrite()) {
     OfferSaveAs(request, resources->GetString(l10n::provider_cannot_replace));
     co_return;
   }
-  const auto written = co_await RunWorker(CommitSourceFile, target->identity.value_or(*local), original->text, text);
+  const auto written = co_await RunWorker(CommitSourceFile, target->identity.value_or(*local),
+                                          original->content->text, request->snapshot->text);
   if (!written.Succeeded()) {
     OfferSaveAs(request, written.Error().message);
     co_return;
   }
-  MarkSaved(request, std::move(target), std::move(text));
+  MarkSaved(request, std::move(target));
 }
 
 void WorkbenchActions::OfferSaveAs(Save request, std::string message) const {
@@ -2629,16 +2870,84 @@ void WorkbenchActions::FinishClose() const {
 
 void WorkbenchActions::CancelClose() const { workspace->closing = nullptr; }
 
+#ifdef FREEIDE_HAS_DESKTOP_PLUGINS
+// Member order keeps plugin code loaded until its last view has been destroyed.
+struct PreviewMount {
+  std::shared_ptr<EditorProviderHandle> handle;
+  View content;
+};
+
+[[huxerui::composable]]
+View CompanionPreview(std::shared_ptr<FilePlugins> plugins, Tab tab, EditorProviderInfo provider,
+                      std::uint64_t revision) {
+  const auto& theme = UseTheme();
+  const auto mounted = UseState(std::shared_ptr<PreviewMount>{});
+  const auto error = UseState(std::string{});
+  const auto name = tab->Name();
+  Lifecycle([plugins, mounted, error, name, id = provider.id, revision] {
+    mounted = nullptr;
+    error = std::string{};
+    try {
+      if (auto handle = plugins->CreateProvider(id, name, revision)) {
+        auto content = (*handle)->Content();
+        if (!content) throw std::runtime_error("Empty preview");
+        mounted = std::make_shared<PreviewMount>(PreviewMount{std::move(handle), std::move(content)});
+      }
+    } catch (...) {
+      error = id;
+    }
+  }, provider.id, name, revision);
+  const auto instance = mounted.Get();
+  View body;
+  if (instance) {
+    const auto snapshot = tab->content.Snapshot();
+    freeide::plugins::EditorPreview preview{tab->id, snapshot->revision, name,
+        std::shared_ptr<const std::string>(snapshot, &snapshot->text)};
+    body = ProvideEnvironment(std::move(preview), Scope([instance] { return instance->content; }).With(Grow()));
+  } else if (!error->empty()) {
+    body = Text(l10n::preview_failed).With(Padding(12.0F), Foreground(theme.colors.error));
+  } else {
+    body = ProgressBar();
+  }
+  return Column{
+      Row{Text(provider.title, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow()),
+          IconButton(app::images::close, l10n::close).OnClick([tab] { tab->preview_provider = std::string{}; })
+              .With(Tooltip(l10n::close)).Key("close-editor-preview")}
+          .With(Padding(EdgeInsets::Symmetric(8.0F, 2.0F)), CrossAlign(CrossAxisAlignment::Center)),
+      Divider(), std::move(body),
+  }.With(Grow(), ClipChildren(), Background(theme.colors.surface_container_low),
+         CrossAlign(CrossAxisAlignment::Stretch)).Key("editor-preview");
+}
+
+[[huxerui::composable]]
+View PreviewSlot(std::shared_ptr<FilePlugins> plugins, Tab tab) {
+  const auto id = tab->preview_provider.Get();
+  if (!plugins || id.empty() || tab->IsReadOnly()) return {};
+  const auto matches = plugins->ProvidersFor(tab->Name());
+  const auto it = std::ranges::find(matches, id, &EditorProviderInfo::id);
+  if (it == matches.end()) {
+    // Unmount during package changes, but retain the choice across unrelated installs.
+    if (plugins->ready.Get() && plugins->package_work.Get() == FilePlugins::PackageWork::Idle) {
+      Lifecycle([tab, id] {
+        if (tab->preview_provider.Get() == id) tab->preview_provider = std::string{};
+      }, id);
+    }
+    return {};
+  }
+  return CompanionPreview(plugins, tab, *it, plugins->revision.Get());
+}
+#endif
+
 [[huxerui::composable]]
 View CodeDocumentPage(WorkbenchActions actions, Tab tab, bool active) {
   const auto editor = ce::UseCodeEditor();
   const auto focus = UseViewHandle();
   const auto document_state = UseState(std::optional<ce::Document>{});
-  if (!document_state.Get()) document_state = ce::Document(tab->text.Get());
+  if (!document_state.Get()) document_state = ce::Document(tab->content.Snapshot()->text);
   const bool available = active && !actions.workspace->closing.Get();
   const auto name = tab->Name();
   const auto language = tab->IsReadOnly() ? std::string_view{} : SourceLanguageFor(name);
-  return SourceEditorPane(editor, {
+  auto source = SourceEditorPane(editor, {
       .document = *document_state.Get(),
       .language = language.empty() ? "text" : std::string(language),
       .filename = tab->IsReadOnly() ? std::string{} : name,
@@ -2647,9 +2956,22 @@ View CodeDocumentPage(WorkbenchActions actions, Tab tab, bool active) {
       .active = active,
       .available = available,
       .read_only = tab->IsReadOnly(),
-      .changed = [tab](std::string text) { tab->text = std::move(text); },
+      .changed = [tab](std::string text) { tab->content.Publish(std::move(text)); },
       .status_source = tab->status_source,
+#ifdef FREEIDE_HAS_DESKTOP_PLUGINS
+      .command_shortcut = [actions, tab](const KeyEvent& event) {
+        return ExecuteCommandShortcut(actions, tab, event);
+      },
+#endif
   }).With(Grow());
+#ifdef FREEIDE_HAS_DESKTOP_PLUGINS
+  // Keep the source in the same slot across preview open, refresh and disable.
+  // A different parent would recreate the controller and lose its undo history.
+  return Row{std::move(source), PreviewSlot(actions.folio->file_plugins, tab)}
+      .With(Grow(), CrossAlign(CrossAxisAlignment::Stretch));
+#else
+  return source;
+#endif
 }
 
 const ImageResource& FileIcon(const FolioState& folio, std::string_view name, bool code = false) {
@@ -2995,6 +3317,9 @@ View FileTabBar(WorkbenchActions actions, const DockTabBarContext& group, MenuHa
             entries.emplace_back(MenuItem(l10n::split_editor_right, [move, panel] { move(panel, DockPlacement::Right); }));
             entries.emplace_back(MenuItem(l10n::split_editor_down, [move, panel] { move(panel, DockPlacement::Bottom); }));
           }
+#ifdef FREEIDE_HAS_PLUGINKIT
+          AppendFileActions(entries, DocumentActions(actions, tab, CommandOrigin::Tab));
+#endif
           menu.ShowAt(point, std::move(entries));
         }).Key(panel));
   }
@@ -3174,6 +3499,10 @@ Color SidebarRowFill(const ColorScheme& colors, SidebarRowFeedback feedback) {
   }
   return fill;
 }
+
+// A virtualized TreeView may mount a scroll/layout wrapper before its rows.
+struct FileTreeFeedbackRow { using Value = bool; };
+
 // Descendant tooltips and disclosure controls own their own hover targets.
 // Observe the whole tree route and paint one band using the realized row bounds.
 struct TreePointerFeedback {
@@ -3202,18 +3531,27 @@ class TreePointerFeedback::Extension final : public NodeExtension {
     if (!band_.IsEmpty()) paint.DrawRect(band_, value_.fill);
   }
  private:
+  static std::optional<Rect> RowAt(ViewNode& node, float window_y) {
+    if (!node.IsEnabled()) return std::nullopt;
+    const auto bounds = node.PresentationBounds();
+    if (window_y < bounds.y || window_y >= bounds.y + bounds.height) return std::nullopt;
+    // Check only y: the disclosure and indentation are left of the row content.
+    if (node.LayoutValueOr<FileTreeFeedbackRow>(false)) return bounds;
+    for (auto& child : node.Children()) {
+      if (auto row = RowAt(child, window_y)) return row;
+    }
+    return std::nullopt;
+  }
   Rect HitBand(ViewNode& node) const {
     if (!value_.position) return {};
     const auto point = node.WindowToLocal(*value_.position);
     if (!point || !node.Bounds().Contains(*point)) return {};
-    for (const auto& child : node.Children()) {
-      const auto bounds = child.PresentationBounds();
-      if (!child.IsEnabled() || !bounds.Contains(*value_.position)) continue;
-      const auto top = node.WindowToLocal({bounds.x, bounds.y});
-      if (!top) return {};
-      return Rect{node.Bounds().x, top->y, node.Bounds().width, bounds.height}.Intersection(node.Bounds());
-    }
-    return {};
+    const auto row = RowAt(node, value_.position->y);
+    if (!row) return {};
+    const auto top = node.WindowToLocal({row->x, row->y});
+    const auto bottom = node.WindowToLocal({row->x, row->y + row->height});
+    if (!top || !bottom) return {};
+    return Rect{node.Bounds().x, top->y, node.Bounds().width, bottom->y - top->y}.Intersection(node.Bounds());
   }
   Rect band_{};
   TreePointerFeedback value_;
@@ -3320,8 +3658,21 @@ View ExternalFileTreeRow(WorkbenchActions actions, Entry entry, bool desktop, fl
   auto label = SidebarLabel(NamedIcon(*actions.folio, entry->name, tint, theme.brightness == ThemeBrightness::Light,
                                      control_icon_size, IconPath(relative.path), IconLanguage(entry->name)),
                             entry->name, tint).With(Tooltip(LocationLabel(*entry->file)));
-  auto row = SidebarActionRow(std::move(label), entry->name, desktop, row_height, actions.Available(), [open] {
-    return std::vector<MenuEntry>{MenuItem(l10n::open_file, open)};
+  auto row = SidebarActionRow(std::move(label), entry->name, desktop, row_height, actions.Available(), [open, actions, entry] {
+    std::vector<MenuEntry> entries{MenuItem(l10n::open_file, open)};
+#ifdef FREEIDE_HAS_PLUGINKIT
+    const auto location = FolderLocation(entry->parent.lock(), entry->name);
+    AppendFileActions(entries, FileActions(actions, location, [weak = std::weak_ptr(entry)] {
+      auto current = weak.lock();
+      if (!current || !current->file) return false;
+      while (auto parent = current->parent.lock()) {
+        if (std::ranges::find(parent->children.Get(), current) == parent->children->end()) return false;
+        current = std::move(parent);
+      }
+      return true;
+    }));
+#endif
+    return entries;
   });
   if (desktop && parent && parent->directory) {
     row = std::move(row).With(TrackDropArea{actions.workspace->drop_layout,
@@ -3443,7 +3794,10 @@ View FilesSidebar(WorkbenchActions actions, bool desktop, float row_height) {
   measure_rows(measure_rows, roots, 0);
 
   // TreeView measures its factory result directly. Keep a layout outside each stateful row scope.
-  const auto tree_row = [](View content) -> View { return Row{std::move(content).With(Grow())}; };
+  const auto tree_row = [row_height](View content) -> View {
+    return Row{std::move(content).With(Grow())}.With(Frame{.height = row_height}, CrossAlign(CrossAxisAlignment::Center))
+        .LayoutValue<FileTreeFeedbackRow>(true);
+  };
   auto tree = TreeView<SidebarItem>(std::move(roots),
       [actions, theme, colors, desktop, row_height, selected_entry, open, tree_row]
       (const SidebarItem& item) -> View {
@@ -3460,10 +3814,11 @@ View FilesSidebar(WorkbenchActions actions, bool desktop, float row_height) {
         }
         const auto section = std::get<SidebarSection>(item);
         const bool heading = section == SidebarSection::External || section == SidebarSection::Recent;
-        return Text(SidebarSectionLabel(section), TextRole::Label)
+        View label = Text(SidebarSectionLabel(section), TextRole::Label)
             .With(FontSize((heading ? 12.0F : 11.0F) * UiFontScale(theme)),
-                  Foreground(heading ? colors.on_surface : colors.on_surface_variant))
-            .Key("sidebar-section-" + std::to_string(static_cast<int>(section)));
+                  Foreground(heading ? colors.on_surface : colors.on_surface_variant));
+        if (heading) label = tree_row(std::move(label));
+        return std::move(label).Key("sidebar-section-" + std::to_string(static_cast<int>(section)));
       }, item_info).Children(children).OnExpandedChanged([actions, workspace](const SidebarItem& item, bool expanded) {
         if (const auto* entry = std::get_if<Entry>(&item)) {
           actions.SetExpanded(*entry, expanded);
@@ -3530,15 +3885,8 @@ View Sidebar(WorkbenchActions actions, bool desktop) {
 }
 
 #if defined(FREEIDE_HAS_PLUGINKIT) || defined(FREEIDE_HAS_BUILTIN_TERMINAL)
-freeide::plugins::ProjectContext ActiveProject(const Workspace& workspace) {
-  const auto active = workspace.active_project.Get();
-  Entry root;
-  for (const auto& folder : workspace.folders.Get()) {
-    if (!folder->mounted.Get() || !folder->directory) continue;
-    root = folder;
-    if (folder->id == active) break;
-  }
-  if (!root) return {};
+freeide::plugins::ProjectContext ProjectForRoot(const Workspace& workspace, const Entry& root) {
+  if (!root || !root->directory || !root->mounted.Get()) return {};
   // Observe grant replacement as well as mount and selection changes.
   (void)root->load.Get();
   (void)root->unresolved.Get();
@@ -3548,6 +3896,17 @@ freeide::plugins::ProjectContext ActiveProject(const Workspace& workspace) {
   if (reference) id += ":" + std::to_string(reinterpret_cast<std::uintptr_t>(reference.get()));
   else if (local) id += ":" + local->Path();
   return {std::move(id), root->name, reference, local};
+}
+
+freeide::plugins::ProjectContext ActiveProject(const Workspace& workspace) {
+  const auto active = workspace.active_project.Get();
+  Entry root;
+  for (const auto& folder : workspace.folders.Get()) {
+    if (!folder->mounted.Get() || !folder->directory) continue;
+    root = folder;
+    if (folder->id == active) break;
+  }
+  return ProjectForRoot(workspace, root);
 }
 
 #endif
@@ -3606,7 +3965,8 @@ struct MountedSidePanel {
 
 [[huxerui::composable]]
 View PluginSidePanel(std::shared_ptr<FilePlugins> plugins, SidePanelInfo panel,
-                     freeide::plugins::ProjectContext project, std::function<void()> close) {
+                     freeide::plugins::ProjectContext project, freeide::plugins::PanelFileContext file,
+                     std::function<void()> close) {
   const auto mounted = UseState(std::shared_ptr<MountedSidePanel>{});
   const auto error = UseState(std::string{});
   const auto& colors = UseTheme().colors;
@@ -3628,7 +3988,7 @@ View PluginSidePanel(std::shared_ptr<FilePlugins> plugins, SidePanelInfo panel,
           IconButton(app::images::close, l10n::close).OnClick(close)}
           .With(Padding(EdgeInsets::Symmetric(8.0F, 2.0F)), CrossAlign(CrossAxisAlignment::Center)),
       Divider(),
-      ProjectPanelBody(std::move(project), body),
+      ProjectPanelBody(std::move(project), body, std::move(file)),
   }.With(Background(colors.surface_container_low), CrossAlign(CrossAxisAlignment::Stretch));
 }
 
@@ -3661,18 +4021,7 @@ View SidePanelRail(WorkbenchActions actions, std::vector<SidePanelInfo> panels, 
     const bool selected = panel.id == active;
     buttons.Add(WorkbenchRailButton(SidePanelIcon(panel.icon), panel.title, "side-panel-" + panel.id, selected,
         [actions, side, id = panel.id, selected] {
-          const auto workspace = actions.workspace;
-          if (side == SidePanelSide::Bottom) {
-            workspace->bottom_panel = selected ? std::string{} : id;
-          } else if (side == SidePanelSide::Left) {
-            workspace->left_panel = selected ? std::string{} : id;
-            actions.sidebar_open = !selected;
-            workspace->prefer_right_panel = false;
-          } else {
-            workspace->right_panel = selected ? std::string{} : id;
-            workspace->prefer_right_panel = !selected;
-          }
-          actions.folio->Persist(*workspace);
+          SelectPanel(actions, side, selected ? std::string{} : id);
         }).Key(panel.id));
   }
   return ScrollView(Column{std::move(buttons)}.With(Padding(2.0F), Spacing(4.0F)))
@@ -3711,10 +4060,15 @@ View WorkbenchPanes(WorkbenchActions actions, bool desktop, ViewportClass viewpo
                             State<std::string> selected, bool visible, View& content) -> std::string {
       const auto it = std::ranges::find(panels, selected.Get(), &SidePanelInfo::id);
       if (visible && it != panels.end()) {
-        content = PluginSidePanel(plugins, *it, ActiveProject(*actions.workspace), [actions, selected] {
+        auto project = ActiveProject(*actions.workspace);
+        auto file = actions.workspace->panel_files->Resolve(it->side, it->id, project.id, plugins->revision.Get());
+        const auto close = [actions, selected, side = it->side, id = it->id] {
+          if (selected.Get() != id) return;
+          actions.workspace->panel_files.Update([side](PanelFileTargets& files) { files.Select(side); });
           selected = std::string{};
           actions.folio->Persist(*actions.workspace);
-        }).Key(it->id);
+        };
+        content = PluginSidePanel(plugins, *it, std::move(project), std::move(file), close).Key(it->id);
         return it->id;
       }
       return {};
@@ -3924,8 +4278,10 @@ View WorkbenchBar(WorkbenchActions actions, bool desktop) {
   }
   const auto menu = [actions, file_menu, active, available, document_actions,
                      desktop, narrow_desktop] {
-    const auto item = [&actions](StringVariant label, FolioCommand command) {
-      return MenuItem(label, [actions, command] { actions.Execute(command); }).Enabled(actions.CanExecute(command));
+    const auto target = CaptureTarget(*actions.workspace);
+    const auto item = [&actions, &target](StringVariant label, FolioCommand command) {
+      return MenuItem(label, [actions, command, target] { actions.Execute(command, target); })
+          .Enabled(actions.CanExecute(command, target));
     };
     std::vector<MenuEntry> entries{
         item(l10n::new_document, FolioCommand::NewDocument),
@@ -3949,11 +4305,23 @@ View WorkbenchBar(WorkbenchActions actions, bool desktop) {
     if (narrow_desktop && active) {
       entries.emplace_back(item(l10n::find_in_document, FolioCommand::Find));
     }
+#ifdef FREEIDE_HAS_PLUGINKIT
+    // Desktop panels and previews already have a tab menu. Explicit menu.file
+    // contributions are independent of the presence of that tab strip.
+#ifdef FREEIDE_HAS_DESKTOP_PLUGINS
+    AppendFileActions(entries, DocumentActions(actions, active, CommandOrigin::FileMenu));
+#else
+    if (!desktop) AppendFileActions(entries, DocumentActions(actions, active, CommandOrigin::FileMenu));
+#endif
+#endif
     if (desktop) {
-      entries.emplace_back(MenuItem(l10n::split_editor_right, [actions] { actions.SplitEditor(DockPlacement::Right); })
-          .Enabled(document_actions));
-      entries.emplace_back(MenuItem(l10n::split_editor_down, [actions] { actions.SplitEditor(DockPlacement::Bottom); })
-          .Enabled(document_actions));
+      const auto split = [actions, target](DockPlacement placement) {
+        if (actions.window.IsOpen() && actions.Available() && StillCurrent(*actions.workspace, target)) {
+          actions.SplitEditor(placement);
+        }
+      };
+      entries.emplace_back(MenuItem(l10n::split_editor_right, [split] { split(DockPlacement::Right); }).Enabled(document_actions));
+      entries.emplace_back(MenuItem(l10n::split_editor_down, [split] { split(DockPlacement::Bottom); }).Enabled(document_actions));
       entries.emplace_back(MenuItem(l10n::new_window, [actions] { actions.NewWindow(); }).Enabled(available));
     }
     entries.emplace_back(MenuSection{});
