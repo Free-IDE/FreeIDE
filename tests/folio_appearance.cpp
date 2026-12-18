@@ -15,6 +15,7 @@
 #include "../src/appearance.h"
 #include "../src/labels.h"
 #include "../src/settings.h"
+#include "../src/source_highlight.h"
 #include "../src/plugin_install_ui.h"
 #include "../src/project_panel_layout.h"
 #include "folio_test_resources.h"
@@ -39,6 +40,28 @@ double Luminance(Color color) {
     return channel <= 0.04045 ? channel / 12.92 : std::pow((channel + 0.055) / 1.055, 2.4);
   };
   return 0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue);
+}
+
+void SourceHighlighting() {
+  const auto& cpp = DefaultSyntaxPresentation().highlight;
+  std::string text = "/* start\\r\\n";
+  for (int i = 0; i < 80; ++i) text += "int value = 42;\\r\\n";
+  text += "*/\\r\\n" + std::string(4096, 'x') + "\\r\\nint value = 42;";
+  const auto document = ce::Document(std::move(text)).CreateSnapshot();
+  const auto result = HighlightSource(document, {80, 83}, cpp, "cpp", Color::White(), [] { return false; });
+  const auto& spans = result.decorations.syntax_spans;
+  Check(spans.mode == ce::ApplyMode::ReplaceRange && !spans.values.contains(79),
+        "Distant viewport publishes only visible rows");
+  Check(!spans.values.contains(82) && spans.values.at(83).size() >= 2,
+        "A long line does not suppress highlighting of subsequent lines");
+  Check(spans.values.at(80).front().style_id != spans.values.at(83).front().style_id,
+        "A multiline comment beginning more than 64 lines above the viewport changes the visible syntax");
+  const auto sample = CompileSyntaxHighlighter(
+      R"json({"name":"sample","fileSuffixes":[".demo"],"states":{"default":[{"pattern":"print","style":"keyword"}]}})json", "sample");
+  const auto small = ce::Document("\\xF0\\x9F\\x98\\x80 print").CreateSnapshot();
+  const auto custom = HighlightSource(small, {0, 0}, sample, "sample", Color::White(), [] { return false; });
+  const auto& token = custom.decorations.syntax_spans.values.at(0).front();
+  Check(token.column == 3 && token.length == 5, "Custom syntax uses UTF-16 columns after supplementary characters");
 }
 
 void PresetContrast() {
@@ -472,7 +495,8 @@ void CodeSettingsPersistence(const File& directory) {
         Check(restored.Get().editor.code_font == "Cascadia Mono", "The code font survives reopening settings");
         const auto rule = restored.SyntaxFor("main.demo");
         Check(rule && rule->name == "sample", "The grammar and its suffix survive reopening settings");
-        const auto spans = rule->highlight("print value", rule->name, Color::White());
+        SyntaxState state;
+        const auto spans = rule->highlight("print value", rule->name, Color::White(), state);
         Check(spans.size() == 1 && spans[0].range.start == 0 && spans[0].range.end == 5,
               "The installed grammar highlights the configured token");
         Check(restored.InstallSyntax(R"json({"name":"sample","fileSuffixes":[".new"],"states":{"default":[{"pattern":"let","style":"keyword"}]}})json").empty(),
@@ -543,8 +567,8 @@ void ShortcutChanges() {
   const auto& open = Shortcut("folio.open");
   const auto& save = Shortcut("folio.save");
   const auto open_key = open.defaults.front();
-  const KeyCombination control_f{Key::F, {.control = true}};
-  const KeyCombination meta_f{Key::F, {.meta = true}};
+  const folio::KeyCombination control_f{Key::F, {.control = true}};
+  const folio::KeyCombination meta_f{Key::F, {.meta = true}};
   const auto relocated = PlanShortcutChange({}, find, ShortcutKeys{open_key});
   Check(relocated.conflicts == std::vector<ShortcutConflict>{{&open, open_key}}, "Only the Open shortcut conflicts");
   auto expected_open = ShortcutKeys(open.defaults.begin(), open.defaults.end());
@@ -990,6 +1014,7 @@ int main(int argc, char** argv) {
   try {
     Check(argc == 2, "The Folio resource package path is required");
     const auto resources = std::make_shared<folio::test::PackageResources>(argv[1]);
+    SourceHighlighting();
     PresetContrast();
     TitleAndStatus({1050.0F, 640.0F});
     TitleAndStatus({360.0F, 620.0F});

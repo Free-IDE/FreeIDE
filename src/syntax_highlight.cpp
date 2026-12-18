@@ -23,23 +23,6 @@ struct SyntaxProfile {
 
 #include "freeide_syntax_profiles.inc"
 
-bool FitsAnalysisBudget(std::string_view code) {
-  if (code.size() > 64 * 1024) {
-    return false;
-  }
-  while (!code.empty()) {
-    const auto end = code.find('\n');
-    if (std::min(end, code.size()) > 2048) {
-      return false;
-    }
-    if (end == code.npos) {
-      break;
-    }
-    code.remove_prefix(end + 1);
-  }
-  return true;
-}
-
 std::optional<huxerui::Color> TokenColor(std::string_view name, bool dark) {
   using huxerui::Color;
   if (name == "keyword" || name == "preprocessor" || name == "macro") {
@@ -77,21 +60,24 @@ std::vector<huxerui::TextOffset> Utf16Boundaries(std::string_view code) {
 
 std::vector<SyntaxHighlight> ExtractHighlights(sweetline::HighlightEngine& engine,
                                                sweetline::TextAnalyzer& analyzer,
-                                               std::string_view code, huxerui::Color background) {
-  const auto highlighted = analyzer.analyzeText(std::string(code));
+                                               const std::string& code, huxerui::Color background,
+                                               SyntaxState& state) {
+  static_assert(sweetline::SyntaxRule::kDefaultStateId == SyntaxState{}.id);
+  if (code.empty() || code.size() > max_syntax_line_bytes) return {};
+  sweetline::LineAnalyzeResult line;
+  analyzer.analyzeLine(code, {.start_state = state.id}, line);
+  state.id = line.end_state;
   const auto offsets = Utf16Boundaries(code);
   const bool dark = 0.2126F * background.red + 0.7152F * background.green + 0.0722F * background.blue < 0.5F;
   std::vector<SyntaxHighlight> result;
   huxerui::TextOffset end = 0;
-  for (const auto& line : highlighted->lines) {
-    for (const auto& span : line.spans) {
-      const auto first = span.range.start.index;
-      const auto last = span.range.end.index;
-      if (first >= last || last >= offsets.size() || offsets[first] < end) continue;
-      if (const auto color = TokenColor(engine.getStyleName(span.style_id), dark)) {
-        end = offsets[last];
-        result.push_back({{offsets[first], end}, *color});
-      }
+  for (const auto& span : line.highlight.spans) {
+    const auto first = span.range.start.index;
+    const auto last = span.range.end.index;
+    if (first >= last || last >= offsets.size() || offsets[first] < end) continue;
+    if (const auto color = TokenColor(engine.getStyleName(span.style_id), dark)) {
+      end = offsets[last];
+      result.push_back({{offsets[first], end}, *color});
     }
   }
   return result;
@@ -99,11 +85,8 @@ std::vector<SyntaxHighlight> ExtractHighlights(sweetline::HighlightEngine& engin
 
 class SweetLineHighlighter {
  public:
-  std::vector<SyntaxHighlight> Highlight(std::string_view code, std::string_view language,
-                                         huxerui::Color background) {
-    if (code.empty() || !FitsAnalysisBudget(code)) {
-      return {};
-    }
+  std::vector<SyntaxHighlight> Highlight(const std::string& code, std::string_view language,
+                                         huxerui::Color background, SyntaxState& state) {
     const auto profile = std::ranges::find_if(profiles, [&](const auto& entry) { return entry.language.id == language; });
     if (profile == std::end(profiles)) {
       return {};
@@ -124,7 +107,7 @@ class SweetLineHighlighter {
       return {};
     }
 
-    return ExtractHighlights(engine_, *analyzer, code, background);
+    return ExtractHighlights(engine_, *analyzer, code, background, state);
   }
 
  private:
@@ -153,9 +136,9 @@ const SyntaxPresentation& DefaultSyntaxPresentation() {
       }
       result.languages.push_back(std::move(language));
     }
-    result.highlight = [](std::string_view code, std::string_view language, huxerui::Color background) {
+    result.highlight = [](const std::string& code, std::string_view language, huxerui::Color background, SyntaxState& state) {
       static SweetLineHighlighter highlighter;
-      return highlighter.Highlight(code, language, background);
+      return highlighter.Highlight(code, language, background, state);
     };
     return result;
   }();
@@ -176,10 +159,9 @@ SyntaxHighlighter CompileSyntaxHighlighter(std::string grammar, std::string name
     throw std::invalid_argument(error.what());
   }
   if (!syntax->analyzer) throw std::invalid_argument("The syntax name does not match the grammar");
-  return [syntax = std::move(syntax)](std::string_view code, std::string_view, huxerui::Color background) {
-    if (code.empty() || !FitsAnalysisBudget(code)) return std::vector<SyntaxHighlight>{};
+  return [syntax = std::move(syntax)](const std::string& code, std::string_view, huxerui::Color background, SyntaxState& state) {
     const std::scoped_lock lock(syntax->mutex);
-    return ExtractHighlights(syntax->engine, *syntax->analyzer, code, background);
+    return ExtractHighlights(syntax->engine, *syntax->analyzer, code, background, state);
   };
 }
 

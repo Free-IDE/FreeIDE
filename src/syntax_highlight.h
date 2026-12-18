@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -16,11 +17,16 @@ struct SyntaxHighlight {
   huxerui::Color foreground;
 };
 
-/// Computes foreground colors for UTF-8 code, its canonical language ID, and the resolved background.
-/// Called on the UI thread during layout. Returns ordered, nonoverlapping ranges with endpoints on Unicode
-/// scalar boundaries. Gaps use the editor's code foreground. An empty result displays plain text.
-using SyntaxHighlighter = std::function<std::vector<SyntaxHighlight>(std::string_view code, std::string_view language,
-                                                                     huxerui::Color background)>;
+/// SweetLine state at the start of the next logical line, private to one analysis pass.
+struct SyntaxState {
+  std::int32_t id = 0;
+};
+
+/// Analyzes one UTF-8 line and advances the lexical state. Results use line-relative UTF-16 offsets.
+using SyntaxHighlighter = std::function<std::vector<SyntaxHighlight>(
+    const std::string& line, std::string_view language, huxerui::Color background, SyntaxState& state)>;
+
+inline constexpr std::size_t max_syntax_line_bytes = 2048;
 
 /// A language available in the syntax menu and understood by the highlighter.
 struct SyntaxLanguage {
@@ -38,8 +44,7 @@ struct SyntaxPresentation {
 };
 
 /// Returns the built-in SweetLine catalog and highlighter with process lifetime.
-/// The built-in highlighter returns plain text for unknown languages, blocks over 64 KiB,
-/// and lines over 2048 UTF-8 bytes.
+/// Unknown languages and oversized lines display as plain text.
 const SyntaxPresentation& DefaultSyntaxPresentation();
 
 /// Compiles a standalone SweetLine JSON grammar. The result can be shared across threads.

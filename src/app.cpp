@@ -1,12 +1,11 @@
 #include <huxerui/huxerui.h>
 
 #include <algorithm>
-#include <cmath>
-#include <map>
 
 #include "app_resources.h"
 #include "appearance.h"
 #include "settings.h"
+#include "source_highlight.h"
 #include "editor_plugins.h"
 #include "status_bar.h"
 #include "workbench.h"
@@ -192,48 +191,6 @@ namespace ce = huxerui::codeeditor;
 
 namespace {
 
-struct SourceHighlightResult {
-  ce::DecorationResult decorations;
-  std::map<std::uint32_t, ce::EditorTextStyle> styles;
-};
-
-SourceHighlightResult HighlightSource(const std::string& text, const std::string& language, Color background,
-                                      const std::shared_ptr<const InstalledSyntax>& syntax) {
-  SourceHighlightResult result;
-  result.decorations.syntax_spans.mode = ce::ApplyMode::ReplaceAll;
-  const auto& highlight_code = syntax ? syntax->highlight : DefaultSyntaxPresentation().highlight;
-  const auto highlights = highlight_code(text, language, background);
-  if (highlights.empty()) return result;
-
-  std::vector<std::pair<TextOffset, TextOffset>> lines;
-  TextOffset start = 0;
-  TextOffset offset = 0;
-  for (unsigned char byte : text) {
-    if (byte == '\n') {
-      lines.emplace_back(start, offset);
-      start = offset + 1;
-    }
-    if ((byte & 0xc0) != 0x80) offset += byte >= 0xf0 ? 2 : 1;
-  }
-  lines.emplace_back(start, offset);
-  std::size_t line = 0;
-  for (const auto& highlight : highlights) {
-    const auto color = highlight.foreground;
-    const auto channel = [](float value) { return static_cast<std::uint32_t>(std::lround(value * 255.0F)); };
-    const auto id = 0x01000000U | (channel(color.red) << 16U) | (channel(color.green) << 8U) | channel(color.blue);
-    while (line < lines.size() && lines[line].second < highlight.range.start) ++line;
-    for (std::size_t row = line; row < lines.size() && lines[row].first < highlight.range.end; ++row) {
-      const auto first = std::max(lines[row].first, highlight.range.start);
-      const auto last = std::min(lines[row].second, highlight.range.end);
-      if (first >= last) continue;
-      result.styles.try_emplace(id, ce::EditorTextStyle{color});
-      result.decorations.syntax_spans.values[row].push_back({
-          static_cast<std::uint32_t>(first - lines[row].first), static_cast<std::uint32_t>(last - first), id});
-    }
-  }
-  return result;
-}
-
 class SourceHighlighter final : public ce::DecorationProvider {
  public:
   SourceHighlighter(ce::EditorController editor, std::string language, Color background,
@@ -243,11 +200,14 @@ class SourceHighlighter final : public ce::DecorationProvider {
   std::set<ce::DecorationType> GetCapabilities() const override { return {ce::DecorationType::SyntaxHighlight}; }
 
   Task<void> ProvideDecorations(ce::DecorationContext context, ce::DecorationReceiver receiver) override {
-    if (!context.document.IsValid() || receiver.IsCancelled()) co_return;
-    auto result = co_await RunWorker([](ce::DocumentSnapshot document, std::string language, Color background,
+    const auto visible = context.visible_line_range;
+    if (!context.document.IsValid() || visible.isEmpty() || receiver.IsCancelled()) co_return;
+    auto result = co_await RunWorker([](ce::DocumentSnapshot document, ce::IntRange range,
+                                        ce::DecorationReceiver target, std::string language, Color background,
                                         std::shared_ptr<const InstalledSyntax> syntax) {
-      return HighlightSource(document.GetText(), language, background, syntax);
-    }, context.document, language_, background_, syntax_);
+      const auto& highlight = syntax ? syntax->highlight : DefaultSyntaxPresentation().highlight;
+      return HighlightSource(document, range, highlight, language, background, [&] { return target.IsCancelled(); });
+    }, context.document, visible, receiver, language_, background_, syntax_);
     if (receiver.IsCancelled()) co_return;
     if (!result.styles.empty()) editor_.RegisterBatchTextStyles(std::move(result.styles));
     receiver.Accept(std::move(result.decorations));
