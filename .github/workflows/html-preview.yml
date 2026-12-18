@@ -27,7 +27,7 @@ jobs:
         shell: bash
     env:
       PLUGIN: freeide-html-preview
-      PLATFORM: ${{ matrix.platform }}
+      FREEIDE_TARGET: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -66,7 +66,7 @@ jobs:
           cache: 'false'
 
       - name: Install HuxerUI 0.8.0
-        run: bash host/.github/scripts/build_step.sh bash host/.github/scripts/setup_huxerui.sh "${PLATFORM%%-*}"
+        run: bash host/.github/scripts/build_step.sh bash host/.github/scripts/setup_huxerui.sh "${FREEIDE_TARGET%%-*}"
 
       - name: Build FreeIDE plugin SDK
         run: |
@@ -89,8 +89,8 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then
             tool="$sdk/hpk.exe"
           fi
-          "$tool" bundle "plugin-build/packages/$PLUGIN/Release" --output "output/$PLUGIN-$PLATFORM.hpk"
-          test -s "output/$PLUGIN-$PLATFORM.hpk"
+          "$tool" bundle "plugin-build/packages/$PLUGIN/Release" --output "output/$PLUGIN-$FREEIDE_TARGET.hpk"
+          test -s "output/$PLUGIN-$FREEIDE_TARGET.hpk"
           cp "$sdk/LICENSE-Lib-PluginKit.txt" output/
 
       - uses: actions/upload-artifact@v4
