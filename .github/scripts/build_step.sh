@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Keep the original exit status and surface useful diagnostics in the checks UI.
+# Preserve the command's status and report its actionable diagnostics on the run page.
 set -uo pipefail
 log=$(mktemp) || exit 1
 trap 'rm -f "$log"' EXIT
@@ -11,14 +11,26 @@ fi
 awk '
     function report(line) {
         sub(/\r$/, "", line)
+        sub(/^[[:space:]]+/, "", line)
+        if (line == "" || line ~ /^-- |^Traceback |^File "|^subprocess\.CalledProcessError|^::/ || seen[line]++) return
+        gsub(/https?:\/\/[^[:space:]]+/, "[URL]", line)
         gsub(/%/, "%25", line)
-        if (line !~ /^[[:space:]]*$/ && line !~ /::|https?:\/\// && length(line) < 600 && count < 8) {
-            print "::error::" line
-            count++
-        }
+        print "::error::" substr(line, 1, 500)
+        count++
     }
-    /CMake Error|[Ee]rror[: ]|fatal:|FAILED:|undefined reference|not found|cannot find|[Ff]ailed to|No such file/ { remaining=3 }
-    remaining > 0 { report($0); remaining-- }
-    END { if (!count) print "::error::Build step failed. See the command output for details." }
+    {
+        sub(/\r$/, "")
+        if ($0 ~ /^-- /) next
+        tail[total++ % 16]=$0
+        if ($0 ~ /CMake Error|[Ee]rror[: ]|fatal:|undefined reference|Undefined symbols|cannot find|[Ff]ailed to|No such file|\[error\]|: command not found/ && $0 !~ /CalledProcessError/) {
+            context=3
+        }
+        if (context > 0) { errors[found++]=$0; context-- }
+    }
+    END {
+        for (i=0; i<found && count<7; i++) report(errors[i])
+        for (i=total-1; i>=0 && i>=total-16 && count<9; i--) report(tail[i % 16])
+        if (!count) print "::error::Build step failed. See the command output for details."
+    }
 ' "$log"
 exit "$status"
