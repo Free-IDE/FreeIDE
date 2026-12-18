@@ -21,6 +21,16 @@ struct DiffViewer {
     bool operator==(const DiffViewer&) const = default;
 };
 
+/// Optional window service for bottom-right notifications. Call on the UI thread.
+/// The host supplies the panel title and keeps the full error text for Details.
+struct PanelNotifications {
+    enum class Tone { Success, Warning, Error };
+    using Show = std::function<void(Tone, std::string message)>;
+    std::shared_ptr<const Show> show;
+    static PanelNotifications Default() { return {}; }
+    bool operator==(const PanelNotifications&) const = default;
+};
+
 class SidePanel {
 public:
     virtual ~SidePanel() = default;

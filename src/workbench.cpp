@@ -2269,15 +2269,19 @@ void PluginInstallLog(const State<PluginInstallStatus>& status, PluginInstallPha
   });
 }
 
+void ShowNotificationDetails(DialogHandle dialog, StringVariant title, std::string log) {
+  dialog.Show(DialogFactory{[title = std::move(title), log = std::move(log)](DialogContext context) {
+    return ChoiceDialog(context, title, log, {{l10n::close, [] {}}});
+  }}, {.dismiss_on_outside_press = false});
+}
+
 void ShowPluginInstallLog(DialogHandle dialog, const PluginInstallStatus& installation) {
   std::string log = installation.filename;
   for (const auto& line : installation.log) {
     log += '\n';
     log += line;
   }
-  dialog.Show(DialogFactory{[log = std::move(log)](DialogContext context) {
-    return ChoiceDialog(context, l10n::plugins_install_log, log, {{l10n::close, [] {}}});
-  }}, {.dismiss_on_outside_press = false});
+  ShowNotificationDetails(dialog, l10n::plugins_install_log, std::move(log));
 }
 
 Task<void> InstallPluginSource(std::shared_ptr<FilePlugins> plugins,
@@ -4140,6 +4144,20 @@ View PluginSidePanel(WorkbenchActions actions, std::shared_ptr<FilePlugins> plug
         actions.ShowComparison(std::move(filename), std::move(title),
                                ce::Document(std::move(before)), ce::Document(std::move(after)));
       })});
+  using freeide::plugins::PanelNotifications;
+  const auto notifications = UseState(PanelNotifications{std::make_shared<const PanelNotifications::Show>(
+      [center = UseService<NotificationCenter>(), window = actions.window, dialog = actions.dialog,
+       title = panel.title](PanelNotifications::Tone tone, std::string message) {
+        if (!window.IsOpen() || message.empty()) return;
+        NotificationMessage bubble{.title = title, .text = std::move(message)};
+        if (tone != PanelNotifications::Tone::Success) {
+          const bool error = tone == PanelNotifications::Tone::Error;
+          bubble.tone = error ? NotificationTone::Error : NotificationTone::Warning;
+          bubble.duration = error ? 0.0 : 12.0;
+          bubble.details = [dialog, title, log = bubble.text] { ShowNotificationDetails(dialog, title, log); };
+        }
+        center->Show(std::move(bubble));
+      })});
   const auto mounted = UseState(std::shared_ptr<MountedSidePanel>{});
   const auto error = UseState(std::string{});
   const auto& colors = UseTheme().colors;
@@ -4161,8 +4179,9 @@ View PluginSidePanel(WorkbenchActions actions, std::shared_ptr<FilePlugins> plug
           IconButton(app::images::close, l10n::close).OnClick(close)}
           .With(Padding(EdgeInsets::Symmetric(8.0F, 2.0F)), CrossAlign(CrossAxisAlignment::Center)),
       Divider(),
-      ProjectPanelBody(std::move(project), Scope([viewer, body] { return ProvideEnvironment(viewer.Get(), body); }),
-                       std::move(file)),
+      ProjectPanelBody(std::move(project), Scope([viewer, notifications, body] {
+        return ProvideEnvironment(notifications.Get(), ProvideEnvironment(viewer.Get(), body));
+      }), std::move(file)),
   }.With(Background(colors.surface_container_low), CrossAlign(CrossAxisAlignment::Stretch));
 }
 
