@@ -53,6 +53,18 @@ ce::DecorationResult Analyze(SourceAnalysis& analysis, const ce::DecorationConte
 }
 
 void SourceHighlighting() {
+  SourceAnalysis markdown("markdown");
+  ce::DecorationContext md;
+  md.document = ce::Document("# 标题\n```cpp\nint n = 42; // 注释\n```\n~~~py\nprint('ok')\n~~~\n# End").CreateSnapshot();
+  md.visible_line_range = {0, 7};
+  const auto md_spans = Analyze(markdown, md).syntax_spans;
+  Check(md_spans.values.at(0).size() >= 2 && md_spans.values.at(2).size() >= 3 &&
+        md_spans.values.at(5).size() >= 2 && md_spans.values.at(7).size() >= 2,
+        "Markdown headings and embedded C++ and Python recover across fences");
+  const std::string block = "# 新行\r\nprint('✓')";
+  const auto runs = HighlightCodeBlock("py", block, true);
+  Check(std::ranges::any_of(runs, [&](const auto& t) { return block.substr(t.offset, t.length) == "print"; }) &&
+        HighlightCodeBlock("unlisted", block, false).empty(), "Preview uses UTF-8 offsets and plain text fallback");
   SourceAnalysis cpp("cpp");
   std::string text = "/* start\r\n";
   for (int i = 0; i < 80; ++i) text += "int value = 42;\r\n";

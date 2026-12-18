@@ -195,9 +195,12 @@ set(folio_syntax_include "${CMAKE_CURRENT_BINARY_DIR}/freeide-syntax-include")
 set(profile_data "")
 set(profiles "")
 string(REPEAT "[0-9a-f][0-9a-f]" 16 byte_row)
-foreach (language IN ITEMS "c|C" "cpp|C++" "csharp|C#" "css|CSS" "go|Go" "html|HTML" "java|Java"
+foreach (language IN ITEMS "c|C" "cpp|C++" "csharp|C#" "css|CSS" "go|Go" "java|Java"
         "javascript|JavaScript" "json|JSON" "kotlin|Kotlin" "python|Python" "rust|Rust" "shell|Shell"
-        "sql|SQL" "swift|Swift" "typescript|TypeScript" "yaml|YAML")
+        "sql|SQL" "swift|Swift" "typescript|TypeScript" "yaml|YAML"
+        # Register imported syntaxes before the profiles that embed them.
+        "html|HTML" "jsx|JSX" "tsx|TSX" "dart|Dart" "lua|Lua" "xml|XML" "toml|TOML"
+        "groovy|Groovy" "tiecode|Tiecode" "markdown|Markdown")
     string(REPLACE "|" ";" language "${language}")
     list(GET language 0 id)
     list(GET language 1 label)

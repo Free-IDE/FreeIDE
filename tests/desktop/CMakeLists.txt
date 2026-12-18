@@ -24,6 +24,10 @@ add_custom_target(freeide_editor_test_fixture_package
 file(GLOB freeide_desktop_test_sources CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/src/*.cpp")
 add_executable(folio_desktop_plugin_tests ../desktop_plugins.cpp ${freeide_desktop_test_sources})
 target_compile_features(folio_desktop_plugin_tests PRIVATE cxx_std_20)
+if (FREEIDE_PLUGIN_FD_FALLBACK)
+    target_sources(folio_desktop_plugin_tests PRIVATE ../../platform/linux/plugin_loader.cpp)
+    target_link_options(folio_desktop_plugin_tests PRIVATE "LINKER:--wrap=dlopen")
+endif ()
 target_compile_definitions(folio_desktop_plugin_tests PRIVATE
     FREEIDE_HAS_PLUGINKIT=1 FREEIDE_UI_TEST=1
     FREEIDE_APP_NAME="${FREEIDE_APP_NAME}"

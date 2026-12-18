@@ -6,6 +6,7 @@
 #include "../plugin-sdk/freeide_top_bar.h"
 #include <cmath>
 #include "source_save.h"
+#include "source_highlight.h"
 
 #include <algorithm>
 #include <atomic>
@@ -2996,7 +2997,22 @@ View CompanionPreview(std::shared_ptr<FilePlugins> plugins, Tab tab, EditorProvi
     const auto snapshot = tab->content.Snapshot();
     freeide::plugins::EditorPreview preview{tab->id, snapshot->revision, name,
         std::make_shared<const std::string>(snapshot->document.GetText())};
-    body = ProvideEnvironment(std::move(preview), Scope([instance] { return instance->content; }).With(Grow()));
+    freeide::plugins::EditorPreviewLocation location;
+    if (const auto& saved = tab->saved.Get()) {
+      if (const auto file = saved->target->reference.AsFile()) {
+        if (const auto parent = file->Parent()) location.directory = parent->Path();
+      }
+    }
+    using Highlighting = freeide::plugins::PreviewHighlighting;
+    const Highlighting highlighting{[](std::string_view language, std::string_view code, bool dark) {
+      std::vector<Highlighting::Token> result;
+      for (const auto& token : HighlightCodeBlock(language, code, dark)) {
+        result.push_back({token.offset, token.length, token.color});
+      }
+      return result;
+    }};
+    body = ProvideEnvironment(highlighting, ProvideEnvironment(std::move(location),
+        ProvideEnvironment(std::move(preview), Scope([instance] { return instance->content; }).With(Grow()))));
   } else if (!error->empty()) {
     body = Text(l10n::preview_failed).With(Padding(12.0F), Foreground(theme.colors.error));
   } else {

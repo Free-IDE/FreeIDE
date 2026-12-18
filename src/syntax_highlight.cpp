@@ -11,6 +11,7 @@
 #include <utility>
 
 #include <sweetline/sweetline.h>
+#include <nlohmann/json.hpp>
 
 namespace folio {
 namespace {
@@ -36,6 +37,12 @@ std::optional<huxerui::Color> TokenColor(std::string_view name, bool dark) {
   if (name == "number" || name == "constant") {
     return dark ? Color::Rgb(255, 193, 137) : Color::Rgb(151, 64, 15);
   }
+  if (name == "punctuation") {
+    return dark ? Color::Rgb(160, 177, 198) : Color::Rgb(83, 94, 112);
+  }
+  if (name == "variable") {
+    return dark ? Color::Rgb(145, 215, 210) : Color::Rgb(11, 99, 102);
+  }
   if (name == "comment") {
     return dark ? Color::Rgb(166, 174, 186) : Color::Rgb(88, 98, 113);
   }
@@ -48,7 +55,7 @@ std::optional<huxerui::Color> TokenColor(std::string_view name, bool dark) {
 
 constexpr const char* style_names[] = {
     "keyword", "preprocessor", "macro", "string", "character", "escape", "number", "constant", "comment",
-    "class", "type", "annotation", "function", "builtin", "selector", "url", "method"};
+    "class", "type", "annotation", "function", "builtin", "selector", "url", "method", "punctuation", "variable"};
 constexpr std::uint32_t style_base = 0x01000000U;
 
 std::uint32_t CountBreaks(std::string_view text) {
@@ -93,11 +100,14 @@ void ConfigureSyntaxColors(ce::EditorTheme& theme) {
 struct CompiledSyntax {
   sweetline::Engine engine;
   std::shared_ptr<const sweetline::Syntax> syntax;
+
+  CompiledSyntax() {
+    for (std::uint32_t i = 0; i < std::size(style_names); ++i) engine.registerStyle(style_names[i], i + 1);
+  }
 };
 
 SyntaxHighlighter CompileSyntaxHighlighter(const std::string& grammar, std::string_view name) {
   auto compiled = std::make_shared<CompiledSyntax>();
-  for (std::uint32_t i = 0; i < std::size(style_names); ++i) compiled->engine.registerStyle(style_names[i], i + 1);
   try {
     compiled->syntax = compiled->engine.compileJson(grammar);
   } catch (const sweetline::SyntaxCompileError& error) {
@@ -109,6 +119,63 @@ SyntaxHighlighter CompileSyntaxHighlighter(const std::string& grammar, std::stri
   return compiled;
 }
 
+namespace {
+// SweetLine resolves importSyntax while compiling, in the same engine.
+SyntaxHighlighter CompileBuiltin(const SyntaxProfile& profile) {
+  const auto id = profile.language.id;
+  auto compiled = std::make_shared<CompiledSyntax>();
+  for (const auto& dep : profiles) {
+    const auto key = dep.language.id;
+    if (key == id) break;
+    if (id == "markdown" || ((id == "html" || id == "jsx") && key == "javascript") ||
+        (id == "tsx" && key == "typescript") || (id == "tiecode" && (key == "java" || key == "cpp"))) {
+      compiled->engine.compileJson(std::string(dep.syntax));
+    }
+  }
+  if (id != "markdown") {
+    compiled->syntax = compiled->engine.compileJson(std::string(profile.syntax));
+    return compiled;
+  }
+  // Extend the bundled Markdown rules with tilde fences, info strings and CSS.
+  auto json = nlohmann::json::parse(profile.syntax);
+  auto& states = json["states"];
+  auto& rules = states["default"];
+  auto fallback = std::find_if(rules.begin(), rules.end(), [](const auto& r) { return r.value("state", "") == "codeBlockPlain"; });
+  if (fallback != rules.end()) {
+    auto css = *fallback;
+    css["state"] = "codeBlockCss";
+    css["pattern"] = "^(```)[ \\t]*(css)[ \\t]*$";
+    states["codeBlockCss"] = {{{"include", "fencedCodeBlockCloseRule"}}, {{"importSyntax", "css"}}};
+    rules.insert(fallback, css);
+  }
+  auto& close = json["fragments"]["fencedCodeBlockCloseRule"][0]["pattern"];
+  close = R"(^ {0,3}(`{3,})[ \t]*$)";
+  json["fragments"]["tildeClose"] = json["fragments"]["fencedCodeBlockCloseRule"];
+  json["fragments"]["tildeClose"][0]["pattern"] = R"(^ {0,3}(~{3,})[ \t]*$)";
+  auto expanded = nlohmann::json::array();
+  for (auto rule : rules) {
+    const auto name = rule.value("state", "");
+    if (name.starts_with("codeBlock")) {
+      auto pattern = rule.at("pattern").get<std::string>();
+      pattern.replace(0, 6, "^ {0,3}(`{3,})");
+      pattern.replace(pattern.rfind(')'), std::string::npos, R"()(?:[ \t]+.*)?$)");
+      if (name == "codeBlockPlain") pattern = R"(^ {0,3}(`{3,})[ \t]*(.*)$)";
+      rule["pattern"] = "(?i)" + pattern;
+      expanded.push_back(rule);
+      pattern.replace(pattern.find('`'), 1, "~");
+      rule["pattern"] = "(?i)" + pattern;
+      rule["state"] = name + "Tilde";
+      states[name + "Tilde"] = states.at(name);
+      states[name + "Tilde"][0]["include"] = "tildeClose";
+    }
+    expanded.push_back(std::move(rule));
+  }
+  rules = std::move(expanded);
+  compiled->syntax = compiled->engine.compileJson(json.dump());
+  return compiled;
+}
+} // namespace
+
 SyntaxHighlighter BuiltinSyntax(std::string_view language) {
   static std::mutex mutex;
   static std::unordered_map<std::string_view, SyntaxHighlighter> cache;
@@ -116,8 +183,39 @@ SyntaxHighlighter BuiltinSyntax(std::string_view language) {
   if (profile == std::end(profiles)) return {};
   const std::scoped_lock lock(mutex);
   auto& compiled = cache[profile->language.id];
-  if (!compiled) compiled = CompileSyntaxHighlighter(std::string(profile->syntax), language);
+  if (!compiled) compiled = CompileBuiltin(*profile);
   return compiled;
+}
+
+std::vector<CodeBlockToken> HighlightCodeBlock(std::string_view language, std::string_view code, bool dark) {
+  std::vector<CodeBlockToken> result;
+  if (code.empty() || code.size() > 65536 || language.empty() || language.size() > 32) return result;
+  std::string key(language);
+  for (auto& c : key) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+  static constexpr std::pair<std::string_view, std::string_view> aliases[]{
+      {"js", "javascript"}, {"ts", "typescript"}, {"py", "python"}, {"c++", "cpp"}, {"cs", "csharp"},
+      {"c#", "csharp"}, {"golang", "go"}, {"kt", "kotlin"}, {"rs", "rust"}, {"sh", "shell"},
+      {"bash", "shell"}, {"zsh", "shell"}, {"yml", "yaml"}, {"htm", "html"}, {"t", "tiecode"}};
+  for (const auto& [alias, name] : aliases) if (key == alias) key = name;
+  if (key == "markdown") return result;
+  const auto grammar = BuiltinSyntax(key);
+  if (!grammar) return result;
+  const auto tokens = grammar->engine.highlightText(key, code, sweetline::ColumnUnit::UTF8_BYTES,
+      {.max_line_bytes = 16384, .enable_indent_guides = false, .enable_bracket_pairs = false});
+  std::size_t offset = 0;
+  for (std::size_t i = 0; i < tokens.lines.size() && offset < code.size(); ++i) {
+    for (const auto& token : tokens.tokensOfLine(i)) {
+      if (token.style_id <= 0 || token.style_id > static_cast<int>(std::size(style_names)) || !token.length) continue;
+      if (const auto color = TokenColor(style_names[token.style_id - 1], dark)) {
+        result.push_back({offset + token.start, token.length, *color});
+      }
+    }
+    const auto eol = code.find_first_of("\r\n", offset);
+    if (eol == code.npos) break;
+    offset = eol + 1;
+    if (code[eol] == '\r' && offset < code.size() && code[offset] == '\n') ++offset;
+  }
+  return result;
 }
 
 struct SourceAnalysis::State {

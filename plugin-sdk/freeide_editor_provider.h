@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace freeide::plugins {
 
@@ -19,6 +20,26 @@ struct EditorPreview {
 
     static EditorPreview Default() { return {}; }
     bool operator==(const EditorPreview&) const = default;
+};
+
+// Optional, independent environment value for local relative resources.
+// Empty for untitled or non-local documents. Keep the v1 snapshot layout stable.
+struct EditorPreviewLocation {
+    std::string directory;
+    static EditorPreviewLocation Default() { return {}; }
+    bool operator==(const EditorPreviewLocation&) const = default;
+};
+
+// Optional host service. Tokens use byte offsets in the UTF-8 code block.
+struct PreviewHighlighting {
+    struct Token {
+        std::size_t offset;
+        std::size_t length;
+        huxerui::Color color;
+    };
+    std::vector<Token> (*highlight)(std::string_view language, std::string_view code, bool dark) = nullptr;
+    static PreviewHighlighting Default() { return {}; }
+    bool operator==(const PreviewHighlighting&) const = default;
 };
 
 // v1 is a read-only companion to a text editor. Content is created once per

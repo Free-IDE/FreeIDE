@@ -5,9 +5,18 @@
 
 #include <huxerui/codeeditor.h>
 #include "syntax_highlight.h"
+#include <vector>
 
 namespace folio {
 namespace ce = huxerui::codeeditor;
+
+struct CodeBlockToken {
+  std::size_t offset;
+  std::size_t length;
+  huxerui::Color color;
+};
+std::vector<CodeBlockToken> HighlightCodeBlock(
+    std::string_view language, std::string_view code, bool dark);
 
 void ConfigureSyntaxColors(ce::EditorTheme& theme);
 
