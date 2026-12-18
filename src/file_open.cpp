@@ -5,6 +5,8 @@
 #include <array>
 #include <string_view>
 
+#include <huxerui/task.h>
+
 #if defined(_WIN32)
 #include <filesystem>
 #include <huxerui/windows/platform_registry.h>
@@ -39,32 +41,68 @@ bool HasBinaryExtension(std::string_view name) {
   return std::ranges::find(binary_extensions, extension) != binary_extensions.end();
 }
 
+using OpenResult = IoResult<std::optional<std::string>>;
+
+OpenResult FinishOpen(std::string document) {
+  if (document.starts_with("%PDF-") || !ValidUtf8(document)) return OpenResult::Success(std::nullopt);
+  return OpenResult::Success(std::move(document));
+}
+
+#if defined(__linux__) && !defined(__ANDROID__)
+// Keep the original bytes for conflict detection even if another program overwrites
+// the file in place. Read and validate in one worker job, without a UI hop per block.
+OpenResult ReadLocalSource(FileSource source, File local) {
+  auto opened = source.Reference() ? source.Reference()->OpenRead() : local.OpenRead();
+  if (!opened.Succeeded()) return OpenResult::Failure(opened.Error());
+
+  std::string document;
+  const auto info = local.Stat();
+  std::array<std::byte, 64 * 1024> buffer;
+  while (true) {
+    const auto read = opened.Value().Read(buffer);
+    if (!read.Succeeded()) return OpenResult::Failure(read.Error());
+    if (!read.Value()) break;
+    const std::string_view text(reinterpret_cast<const char*>(buffer.data()), read.Value());
+    if (HasBinaryBytes(text)) return OpenResult::Success(std::nullopt);
+    if (document.empty() && info.Succeeded()) {
+      document.reserve(std::min<std::uint64_t>(info->size, 64 * 1024 * 1024));
+    }
+    document.append(text);
+  }
+  return FinishOpen(std::move(document));
+}
+#endif
+
 } // namespace
 
 huxerui::Task<huxerui::IoResult<std::optional<std::string>>> ResolveFileOpen(FileSource source) {
-  using Result = huxerui::IoResult<std::optional<std::string>>;
   if (source.Type() != FileType::File) {
-    co_return Result::Failure({IoErrorCode::Unsupported, "Expected a file"});
+    co_return OpenResult::Failure({IoErrorCode::Unsupported, "Expected a file"});
   }
   const auto name = source.Name();
-  if (HasBinaryExtension(name)) co_return Result::Success(std::nullopt);
+  if (HasBinaryExtension(name)) co_return OpenResult::Success(std::nullopt);
 
   const auto local = source.AsFile();
+#if defined(__linux__) && !defined(__ANDROID__)
+  if (local) {
+    auto result = co_await RunWorker(ReadLocalSource, source, *local);
+    if (result.Succeeded() || result.Error().code != IoErrorCode::Unsupported) co_return result;
+  }
+#endif
   auto opened = source.Reference() ? co_await source.Reference()->OpenReadAsync()
                                    : co_await local->OpenReadAsync();
-  if (!opened.Succeeded()) co_return Result::Failure(opened.Error());
+  if (!opened.Succeeded()) co_return OpenResult::Failure(opened.Error());
   std::string document;
   while (true) {
     auto chunk = co_await opened.Value().ReadAsync(64 * 1024);
-    if (!chunk.Succeeded()) co_return Result::Failure(chunk.Error());
+    if (!chunk.Succeeded()) co_return OpenResult::Failure(chunk.Error());
     const auto& bytes = chunk.Value();
     if (bytes.empty()) break;
     const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-    if (HasBinaryBytes(text)) co_return Result::Success(std::nullopt);
+    if (HasBinaryBytes(text)) co_return OpenResult::Success(std::nullopt);
     document.append(text);
   }
-  if (document.starts_with("%PDF-") || !ValidUtf8(document)) co_return Result::Success(std::nullopt);
-  co_return Result::Success(std::move(document));
+  co_return FinishOpen(std::move(document));
 }
 
 #if !defined(__APPLE__)

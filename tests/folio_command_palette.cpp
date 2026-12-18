@@ -153,6 +153,11 @@ void FileOpenRouting(const File& root) {
   const auto malformed_json = root.Child("draft.json");
   const auto pdf = root.Child("sample.PDF");
   const auto binary = root.Child("sample.unknown");
+  const auto large = root.Child("large.cpp");
+  const auto invalid = root.Child("invalid.txt");
+  const std::string split_unicode = std::string(65535, ' ') + "中\r\nint x;";
+  Check(large.WriteString(split_unicode) && invalid.WriteBytes(Bytes{std::byte{0xe4}, std::byte{0xb8}}),
+        "Write UTF-8 boundary fixtures");
   constexpr std::string_view markdown_text = "# 标题\r\n\r\n**Literal Markdown** and [a link](notes.md)\r\n";
   constexpr std::string_view json_text = "{\r\n  \"version\": 1,\r\n  \"blocks\": [],\r\n  \"name\": \"示例\"\r\n}\r\n";
   Check(plain.WriteString("hello\n") && unknown.WriteString("key=value\n") && empty.WriteString("") &&
@@ -176,7 +181,10 @@ void FileOpenRouting(const File& root) {
         const auto json_result = co_await folio::ResolveFileOpen({json, FileType::File, false});
         Check(json_result.Succeeded() && json_result.Value() && *json_result.Value() == json_text,
               "Open JSON as plain text with original whitespace and Unicode");
-        for (const auto& external : {pdf, binary}) {
+        const auto large_result = co_await folio::ResolveFileOpen({large, FileType::File, false});
+        Check(large_result.Succeeded() && large_result.Value() == split_unicode,
+              "Preserve Unicode split across two read buffers and the original line endings");
+        for (const auto& external : {pdf, binary, invalid}) {
           const auto result = co_await folio::ResolveFileOpen({external, FileType::File, false});
           Check(result.Succeeded() && !result.Value(), "Route non-text files to the system");
         }

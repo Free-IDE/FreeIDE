@@ -435,7 +435,10 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
         .On<ce::EditorEvents::CursorChanged>([cursor](const ce::CursorChangedEvent& event) { cursor = event.cursor_position; })
         .With(options.focus, Grow(), Enabled(options.available),
               Semantics{.role = SemanticRole::TextField, .label = l10n::document_editor,
-                        .value = options.document.GetText(), .identifier = "article-editor"}).Key("source-editor"),
+                        // Match CodeEditor's full-text accessibility limit. For large documents
+                        // the editor itself publishes a bounded window of visible text.
+                        .value = options.document.GetByteLength() <= 16 * 1024 ? options.document.GetText() : std::string{},
+                        .identifier = "article-editor"}).Key("source-editor"),
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.background));
 }
 
