@@ -140,6 +140,15 @@ SyntaxHighlighter CompileBuiltin(const SyntaxProfile& profile) {
   auto json = nlohmann::json::parse(profile.syntax);
   auto& states = json["states"];
   auto& rules = states["default"];
+  // A table state consumed the next line before returning to default.
+  // Match each row independently so tags, links and fences remain visible.
+  std::erase_if(rules.get_ref<nlohmann::json::array_t&>(), [](const auto& rule) {
+    return rule.value("state", "") == "table";
+  });
+  auto& table = states.at("table");
+  rules.push_back(table.at(0));
+  rules.push_back(table.at(1));
+  states.erase("table");
   auto fallback = std::find_if(rules.begin(), rules.end(), [](const auto& r) { return r.value("state", "") == "codeBlockPlain"; });
   if (fallback != rules.end()) {
     auto css = *fallback;
@@ -160,6 +169,11 @@ SyntaxHighlighter CompileBuiltin(const SyntaxProfile& profile) {
       pattern.replace(0, 6, "^ {0,3}(`{3,})");
       pattern.replace(pattern.rfind(')'), std::string::npos, R"()(?:[ \t]+.*)?$)");
       if (name == "codeBlockPlain") pattern = R"(^ {0,3}(`{3,})[ \t]*(.*)$)";
+      if (name != "codeBlockPlain") {
+        const auto label = pattern.find('(', pattern.find(')') + 1);
+        pattern.insert(pattern.find(')', label) + 1, R"(\}?)");
+        pattern.insert(label, R"((?:language-|\{\.)?)");
+      }
       rule["pattern"] = "(?i)" + pattern;
       expanded.push_back(rule);
       pattern.replace(pattern.find('`'), 1, "~");

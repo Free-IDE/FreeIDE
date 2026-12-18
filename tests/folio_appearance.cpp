@@ -61,6 +61,15 @@ void SourceHighlighting() {
   Check(md_spans.values.at(0).size() >= 2 && md_spans.values.at(2).size() >= 3 &&
         md_spans.values.at(5).size() >= 2 && md_spans.values.at(7).size() >= 2,
         "Markdown headings and embedded C++ and Python recover across fences");
+  ce::DecorationContext tagged;
+  tagged.document = ce::Document("| key |\n|---|\n| <code>id</code> |\n# After\n"
+                                 "~~~{.cpp}\nint n = 42;\n~~~\n~~~language-py\nprint('ok')\n~~~\n# End").CreateSnapshot();
+  tagged.document_generation = 2;
+  tagged.visible_line_range = {0, 10};
+  const auto tagged_spans = Analyze(markdown, tagged).syntax_spans;
+  Check(tagged_spans.values.at(2).size() > 3 && tagged_spans.values.at(3).size() >= 2 &&
+        tagged_spans.values.at(5).size() >= 2 && tagged_spans.values.at(8).size() >= 2 &&
+        tagged_spans.values.at(10).size() >= 2, "Table tags and extended fences recover to Markdown");
   const std::string block = "# 新行\r\nprint('✓')";
   const auto runs = HighlightCodeBlock("py", block, true);
   Check(std::ranges::any_of(runs, [&](const auto& t) { return block.substr(t.offset, t.length) == "print"; }) &&
