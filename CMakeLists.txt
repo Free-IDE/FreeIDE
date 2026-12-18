@@ -281,6 +281,14 @@ if(NOT HUXERUI_LIBRARY_GRAPH_ONLY)
             SOURCE_SUBDIR _freeide_source_only)
         FetchContent_MakeAvailable(freeide_webview)
         huxerui_use_library(${PROJECT_NAME} TARGET HuxerUI::WebView PATH "${freeide_webview_SOURCE_DIR}")
+        if (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND TARGET webview)
+            # Lib-WebView c147916 uses two cookie constants absent from Foundation.
+            # Limit the literal keys to the affected Objective-C++ implementation.
+            set_property(SOURCE "${freeide_webview_SOURCE_DIR}/platform/macos/src/webview_macos.mm"
+                TARGET_DIRECTORY webview APPEND PROPERTY COMPILE_DEFINITIONS
+                [[NSHTTPCookieSameSiteNone=@"None"]]
+                [[NSHTTPCookieHttpOnly=@"HttpOnly"]])
+        endif ()
         target_sources(${PROJECT_NAME} PRIVATE desktop/browser_preview.cpp)
         set(FREEIDE_HAS_WEBVIEW ON)
     endif ()
