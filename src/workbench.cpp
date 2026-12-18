@@ -3041,68 +3041,36 @@ View ClickableRow(View row, const ThemeSpec& theme, Semantics semantics, std::fu
       CornerRadius(theme.shapes.small), std::move(semantics));
 }
 
-View OpenRow(const WorkbenchActions& actions, const ThemeSpec& theme, OpenKind kind) {
-  const bool file = kind == OpenKind::File;
-  StringVariant label = file ? l10n::open_file_menu : l10n::open_folder_menu;
-  const auto detail = file ? StringVariant{l10n::open_file_description}
-      : actions.picker->CanOpenDirectories(true) ? StringVariant{l10n::browse_edit_folder}
-                                                : StringVariant{l10n::browse_folder};
-  const bool enabled = file ? actions.CanExecute(FolioCommand::OpenFile)
-                            : actions.Available() && actions.picker->CanOpenDirectories();
-  const auto& colors = theme.colors;
-  auto row = Row {
-    Row {Glyph(file ? app::images::file_text : app::images::folder_open, colors.on_surface_variant)}
-        .With(Frame{.width = 30.0F, .height = 30.0F}, MainAlign(MainAxisAlignment::Center),
-              CrossAlign(CrossAxisAlignment::Center), Background(colors.surface_container),
-              CornerRadius(theme.shapes.extra_small)),
-    Column {
-      Text(label, TextRole::Label),
-      Text(detail, TextRole::Label).With(FontSize(11.0F * UiFontScale(theme)), Foreground(colors.on_surface_variant)),
-    }.With(Grow(), Spacing(1.0F)),
-    Glyph(app::images::chevron_right, colors.on_surface_variant, 13.0F),
-  }.With(Frame{.min_height = 51.0F}, Padding(EdgeInsets::Symmetric(5.0F, 3.0F)), Spacing(9.0F),
-         CrossAlign(CrossAxisAlignment::Center));
-  return ClickableRow(std::move(row), theme, {.role = SemanticRole::Button, .label = label, .hint = detail},
-                      [actions, kind] {
-                        if (kind == OpenKind::File) {
-                          actions.Execute(FolioCommand::OpenFile);
-                        } else {
-                          actions.PickOpen(kind);
-                        }
-                      })
-      .With(Enabled(enabled), Opacity(enabled ? 1.0F : 0.48F));
-}
-
 View EmptyWorkspace(const WorkbenchActions& actions, const ThemeSpec& theme) {
   const auto& colors = theme.colors;
-  const bool enabled = actions.CanExecute(FolioCommand::NewDocument);
-  auto create = ClickableRow(Row {
-    Glyph(app::images::plus, colors.on_primary),
-    Text(l10n::new_document, TextRole::Label).With(Foreground(colors.on_primary)),
-  }.With(Frame{.min_height = 40.0F}, Padding(EdgeInsets::Symmetric(12.0F, 5.0F)),
-         Spacing(7.0F), CrossAlign(CrossAxisAlignment::Center)),
-      theme, {.role = SemanticRole::Button, .label = l10n::new_document},
-      [actions] { actions.Execute(FolioCommand::NewDocument); })
-      .With(Enabled(enabled), Opacity(enabled ? 1.0F : 0.48F));
-  const View welcome = Column {
-    Row {Glyph(app::images::file_pen, colors.on_primary_container, 22.0F)}
-        .With(Frame{.width = 42.0F, .height = 42.0F}, MainAlign(MainAxisAlignment::Center),
-              CrossAlign(CrossAxisAlignment::Center), Background(colors.primary_container),
-              CornerRadius(theme.shapes.medium)),
-    Text(l10n::start_writing, TextRole::Title).Style(TextStyle{
-        Font::FromFamily(theme.typography.family, theme.typography.headline_small).WithWeight(FontWeight::SemiBold),
-        colors.on_surface}),
-    PrimaryAction(std::move(create), theme),
+  const bool desktop = actions.application.SupportsMultipleWindows();
+  const auto height = desktop ? desktop::TabStrip(theme) + 2.0F : 44.0F;
+  auto action = [&](View glyph, StringVariant label, bool enabled, std::function<void()> invoke,
+                    StringVariant hint = {}) {
+    return ClickableRow(Row {
+      std::move(glyph),
+      Text(label, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow()),
+    }.With(Frame{.min_height = height}, Padding(EdgeInsets::Symmetric(10.0F, 3.0F)),
+           Spacing(9.0F), CrossAlign(CrossAxisAlignment::Center)),
+        theme, {.role = SemanticRole::Button, .label = label, .hint = hint}, std::move(invoke))
+        .With(Enabled(enabled), Opacity(enabled ? 1.0F : 0.48F));
+  };
+  const auto icon = colors.on_surface_variant;
+  return Row {
+    Spacer().With(Grow()),
     Column {
-      Divider(),
-      OpenRow(actions, theme, OpenKind::File),
-      Divider(),
-      OpenRow(actions, theme, OpenKind::Folder),
-      Divider(),
-    }.With(Frame{.width = 304.0F}, CrossAlign(CrossAxisAlignment::Stretch)),
-  }.With(Frame{.width = 304.0F}, Spacing(15.0F), CrossAlign(CrossAxisAlignment::Start));
-  return Column {welcome}.With(Grow(), Padding(EdgeInsets::Symmetric(18.0F, 10.0F)),
-                              MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center));
+      action(Glyph(app::images::plus, icon), l10n::new_document, actions.CanExecute(FolioCommand::NewDocument),
+             [actions] { actions.Execute(FolioCommand::NewDocument); }),
+      action(Glyph(app::images::file_text, icon), l10n::open_file_menu, actions.CanExecute(FolioCommand::OpenFile),
+             [actions] { actions.Execute(FolioCommand::OpenFile); }, l10n::open_file_description),
+      action(Glyph(app::images::folder_open, icon), l10n::open_folder_menu,
+             actions.Available() && actions.picker->CanOpenDirectories(),
+             [actions] { actions.PickOpen(OpenKind::Folder); },
+             actions.picker->CanOpenDirectories(true) ? StringVariant{l10n::browse_edit_folder}
+                                                       : StringVariant{l10n::browse_folder}),
+    }.With(Frame{.width = 156.0F}, Spacing(2.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+    Spacer().With(Grow()),
+  }.With(Grow(), MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center));
 }
 
 constexpr float file_tab_width = 176.0F;
@@ -4018,7 +3986,7 @@ View BuiltinTerminalPanel(WorkbenchActions actions) {
   const auto terminal = actions.terminal;
   const auto workspace = actions.workspace;
   const auto& colors = UseTheme().colors;
-  const float size = UseApplication().SupportsMultipleWindows() ? 30.0F : 44.0F;
+  const float size = UseApplication().SupportsMultipleWindows() ? desktop::button : 44.0F;
   const Frame action_frame{.width = size, .height = size};
   return Column{
       Row{Text(l10n::terminal, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow()),
@@ -4035,12 +4003,14 @@ View BuiltinTerminalPanel(WorkbenchActions actions) {
           .With(Padding(EdgeInsets::Symmetric(6.0F, 2.0F)), Spacing(2.0F),
                 CrossAlign(CrossAxisAlignment::Center)),
       Divider(),
-      ProvideEnvironment(actions.folio->settings->Get().terminal,
+      ProvideEnvironment(freeide::plugins::TerminalLabels{
+          UseString(l10n::terminal), UseString(l10n::terminal_new), UseString(l10n::close)},
+        ProvideEnvironment(actions.folio->settings->Get().terminal,
           ProvideEnvironment(freeide::plugins::ToolFocusContext{[terminal, workspace](bool focused) {
             terminal->focused = focused && terminal->visible.Get() &&
                 workspace->bottom_panel.Get() == builtin_terminal_panel_id;
           }, terminal.get()}, ProjectPanelBody(ActiveProject(*workspace),
-              Scope([terminal] { return terminal->content; })))),
+              Scope([terminal] { return terminal->content; }))))),
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(colors.surface_container_low))
       .Key("terminal-panel");
 }

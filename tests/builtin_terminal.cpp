@@ -234,11 +234,14 @@ void BuiltinFlow(const std::shared_ptr<PlatformResources>& resources) {
   try {
     Check(!state->terminal_focused, "An idle tool does not claim terminal keyboard focus");
     Check(Tabs(ui) == 0 && !ui.FindSemantics(UiSemanticSelector::Label("Terminal")).Exists() &&
-        ui.Find(UiSelector::Text("Select New Terminal to start a session.")).Exists(),
+        ui.FindSemantics(UiSemanticSelector::Identifier("terminal-empty-state")).Exists(),
         "The builtin starts idle without creating a terminal session");
     ui.Pump(100ms);
     Check(Tabs(ui) == 0, "Pumping an idle tool does not launch a shell");
     NewTerminal(ui, 1);
+    Check(!ui.FindSemantics(UiSemanticSelector::Identifier("terminal-empty-state")).Exists() &&
+          !ui.FindSemantics(UiSemanticSelector::Label("Ready")).Exists(),
+          "The running shell replaces the launcher without reserving a ready row");
     FocusTerminal(ui);
     Check(state->terminal_focused, "Terminal focus is reported to the workbench shortcut owner");
     Command(ui, "printf '\\nBUILTIN_READY\\n'; pwd; BUILTIN_VALUE=retained; printf 'PID:%s\\n' \"$$\"");
@@ -350,7 +353,7 @@ void BuiltinFlow(const std::shared_ptr<PlatformResources>& resources) {
     ui.Find(UiSelector::Key("toggle-tool")).Tap();
     ui.Find(UiSelector::Key("replace-tool")).Tap();
     ui.Find(UiSelector::Key("toggle-tool")).Tap();
-    Check(Tabs(ui) == 0 && ui.Find(UiSelector::Text("Select New Terminal to start a session.")).Exists(),
+    Check(Tabs(ui) == 0 && ui.FindSemantics(UiSemanticSelector::Identifier("terminal-empty-state")).Exists(),
         "A new factory instance has a fresh model after the previous owner shuts down");
     NewTerminal(ui, 1);
     Check(ui.FindSemantics(UiSemanticSelector::AllOf(UiSemanticSelector::Role(SemanticRole::Tab),
