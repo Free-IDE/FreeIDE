@@ -66,7 +66,7 @@ jobs:
           cache: 'false'
 
       - name: Install HuxerUI 0.8.0
-        run: bash host/.github/scripts/setup_huxerui.sh "${PLATFORM%%-*}"
+        run: bash host/.github/scripts/build_step.sh bash host/.github/scripts/setup_huxerui.sh "${PLATFORM%%-*}"
 
       - name: Build FreeIDE plugin SDK
         run: |

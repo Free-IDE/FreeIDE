@@ -76,7 +76,7 @@ jobs:
           cache: 'false'
 
       - name: Install HuxerUI 0.8.0 SDK
-        run: bash .github/scripts/setup_huxerui.sh "${DESKTOP_SLUG%%-*}"
+        run: bash .github/scripts/build_step.sh bash .github/scripts/setup_huxerui.sh "${DESKTOP_SLUG%%-*}"
         env:
           DESKTOP_SLUG: ${{ matrix.slug }}
 
@@ -93,7 +93,7 @@ jobs:
             export CMAKE_PROGRAM_PATH="$tools${CMAKE_PROGRAM_PATH:+:$CMAKE_PROGRAM_PATH}"
             "$tools/patchelf" --version
           fi
-          python3 .github/scripts/package_desktop.py "$DESKTOP_SLUG"
+          bash .github/scripts/build_step.sh python .github/scripts/package_desktop.py "$DESKTOP_SLUG"
 
       - name: Test the packaged Windows plugin CLI
         if: matrix.slug == 'windows-x86_64' && github.event_name == 'pull_request'

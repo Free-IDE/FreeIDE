@@ -61,7 +61,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             clang-19 cmake pkg-config ninja-build libgtk-4-dev libepoxy-dev libsoup-3.0-dev \
-            libpango1.0-dev libfontconfig-dev libssl-dev libwebkitgtk-6.0-dev xvfb
+            libpango1.0-dev libfontconfig-dev libssl-dev libwebkitgtk-6.0-dev xvfb xauth
 
       - uses: mcpp-community/setup-mcpp@v1.0.1
         with:
@@ -70,7 +70,7 @@ jobs:
           cache: 'false'
 
       - name: Install HuxerUI 0.8.0 SDK
-        run: bash .github/scripts/setup_huxerui.sh linux
+        run: bash .github/scripts/build_step.sh bash .github/scripts/setup_huxerui.sh linux
 
       - name: Configure and build tests
         run: |
@@ -80,7 +80,7 @@ jobs:
             -DHUXERUI_HOME="$HUXERUI_HOME" \
             -DFREEIDE_BUILD_TESTS=ON \
             -DFREEIDE_ENABLE_DESKTOP_PLUGINS=ON -DFREEIDE_ENABLE_WEBVIEW=ON
-          cmake --build build-tests --parallel
+          bash .github/scripts/build_step.sh cmake --build build-tests --parallel 2
 
       - name: Run CTest suite
         run: xvfb-run -a ctest --test-dir build-tests --output-on-failure --no-tests=error --timeout 300
