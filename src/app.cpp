@@ -193,31 +193,28 @@ namespace {
 
 class SourceHighlighter final : public ce::DecorationProvider {
  public:
-  SourceHighlighter(ce::EditorController editor, std::string language, Color background,
-                    std::shared_ptr<const InstalledSyntax> syntax)
-      : editor_(std::move(editor)), language_(std::move(language)), background_(background), syntax_(std::move(syntax)) {}
+  SourceHighlighter(std::string language, SyntaxHighlighter syntax)
+      : analysis_(std::make_shared<SourceAnalysis>(std::move(language), std::move(syntax))) {}
 
   std::set<ce::DecorationType> GetCapabilities() const override { return {ce::DecorationType::SyntaxHighlight}; }
 
   Task<void> ProvideDecorations(ce::DecorationContext context, ce::DecorationReceiver receiver) override {
-    const auto visible = context.visible_line_range;
-    if (!context.document.IsValid() || visible.isEmpty() || receiver.IsCancelled()) co_return;
-    auto result = co_await RunWorker([](ce::DocumentSnapshot document, ce::IntRange range,
-                                        ce::DecorationReceiver target, std::string language, Color background,
-                                        std::shared_ptr<const InstalledSyntax> syntax) {
-      const auto& highlight = syntax ? syntax->highlight : DefaultSyntaxPresentation().highlight;
-      return HighlightSource(document, range, highlight, language, background, [&] { return target.IsCancelled(); });
-    }, context.document, visible, receiver, language_, background_, syntax_);
-    if (receiver.IsCancelled()) co_return;
-    if (!result.styles.empty()) editor_.RegisterBatchTextStyles(std::move(result.styles));
-    receiver.Accept(std::move(result.decorations));
+    const auto analyze = [](std::stop_token stop, std::shared_ptr<SourceAnalysis> analysis,
+                            ce::DecorationContext request, ce::DecorationReceiver target) {
+      analysis->Analyze(request, [&](ce::DecorationResult result) { return target.Accept(std::move(result)); },
+                        [&] { return target.IsCancelled(); }, stop);
+    };
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+    analyze({}, analysis_, std::move(context), receiver);
+    co_return;
+#else
+    co_await worker_.Run(analyze, analysis_, std::move(context), receiver);
+#endif
   }
 
  private:
-  ce::EditorController editor_;
-  std::string language_;
-  Color background_;
-  std::shared_ptr<const InstalledSyntax> syntax_;
+  std::shared_ptr<SourceAnalysis> analysis_;
+  WorkerSequence worker_;
 };
 
 } // namespace
@@ -241,7 +238,7 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
   const bool comparing = compare.Get() && baseline;
   Lifecycle([editor, ready, baseline, comparing] {
     if (!ready.Get()) return;
-    if (comparing) editor.SetDiffOriginal(baseline->text);
+    if (comparing) editor.SetDiffOriginal(baseline->document.GetText());
     else editor.SetDiffOriginal(std::nullopt);
   }, editor, ready.Get(), baseline, comparing);
   const auto revision = UseState(std::uint64_t{0});
@@ -345,15 +342,15 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
   editor_options.theme = ce::EditorTheme::FromThemeSpec(theme);
   const auto language = UseState(std::shared_ptr<const ce::LanguageConfiguration>{});
   const auto highlighter = UseState(std::shared_ptr<SourceHighlighter>{});
-  const auto background = editor_options.theme->background_color;
+  ConfigureSyntaxColors(*editor_options.theme);
   const auto syntax = settings->SyntaxFor(options.filename, options.language);
   const auto id = syntax ? syntax->name : options.language;
   Lifecycle([=] {
     language = std::make_shared<const ce::LanguageConfiguration>(ce::LanguageConfiguration{.language_id = id});
   }, id);
   Lifecycle([=] {
-    highlighter = id == "text" ? nullptr : std::make_shared<SourceHighlighter>(editor, id, background, syntax);
-  }, editor, id, background, syntax);
+    highlighter = id == "text" ? nullptr : std::make_shared<SourceHighlighter>(id, syntax ? syntax->highlight : nullptr);
+  }, editor, id, syntax);
   editor_options.language_configuration = language.Get();
   if (const auto& provider = highlighter.Get()) editor_options.decoration_providers.push_back(provider);
   const float tool_size = UseApplication().SupportsMultipleWindows() ? 30.0F : 44.0F;
@@ -429,7 +426,7 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
         })
 #endif
         .On<ce::EditorEvents::TextChanged>([=](const ce::TextChangedEvent&) {
-          if (const auto document = editor.GetDocument()) options.changed(document->GetText());
+          if (const auto document = editor.GetDocument()) options.changed(document->CreateSnapshot());
           ++revision;
         })
         .On<ce::EditorEvents::CursorChanged>([cursor](const ce::CursorChangedEvent& event) { cursor = event.cursor_position; })

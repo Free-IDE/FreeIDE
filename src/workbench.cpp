@@ -1378,7 +1378,7 @@ Task<LoadedDocument> LoadDocument(Target target, const FolioState& folio) {
   auto resolved = co_await ResolveFileOpen(target->reference);
   if (!resolved.Succeeded()) co_return OpenFailure{target, resolved.Error().message};
   if (!resolved.Value()) co_return OpenFailure{.target = target, .system_open = true};
-  co_return std::make_shared<const SavedDocument>(SavedDocument{target, TextSnapshot::Create(std::move(*resolved.Value()))});
+  co_return std::make_shared<const SavedDocument>(SavedDocument{target, TextSnapshot::Capture(std::move(*resolved.Value()))});
 }
 
 void SetRestoredDocument(const Tab& tab, std::shared_ptr<const SavedDocument> original, const Entry& folder) {
@@ -2607,7 +2607,6 @@ void WorkbenchActions::WriteNew(Save request, std::string name) const {
   const auto extension = name.rfind('.');
   const auto suffix = extension == name.npos || extension == 0 ? std::string{} : name.substr(extension);
   const auto staged = temporary.Child(UniqueName("freeide-save-") + suffix);
-  const auto& text = request->snapshot->text;
   const auto failed = [self = *this, request, staged](std::string message) {
     (void)staged.Delete();
     self.Status(request->tab, std::move(message));
@@ -2615,7 +2614,7 @@ void WorkbenchActions::WriteNew(Save request, std::string name) const {
   };
   if (!picker->CanOpenDirectories(true)) {
     // Invoke the save picker during the original user gesture on the Web.
-    if (!temporary.CreateDirectories() || !staged.WriteString(text)) {
+    if (!temporary.CreateDirectories() || !staged.WriteString(request->snapshot->document.GetText())) {
       failed(resources->GetString(l10n::prepare_document_failed));
       return;
     }
@@ -2639,7 +2638,7 @@ void WorkbenchActions::WriteNew(Save request, std::string name) const {
       co_return;
     }
     const FileSource parent(*reference);
-    if (!(co_await temporary.CreateDirectoriesAsync()) || !(co_await staged.WriteStringAsync(request->snapshot->text))) {
+    if (!(co_await temporary.CreateDirectoriesAsync()) || !(co_await staged.WriteStringAsync(request->snapshot->document.GetText()))) {
       (void)co_await staged.DeleteAsync();
       self.Status(request->tab, l10n::prepare_document_failed);
       self.FinishSave(request, false);
@@ -2728,7 +2727,7 @@ Task<void> WorkbenchActions::WriteOriginalFile(Save request, std::shared_ptr<con
     co_return;
   }
   const auto written = co_await RunWorker(CommitSourceFile, target->identity.value_or(*local),
-                                          original->content->text, request->snapshot->text);
+                                          original->content->document, request->snapshot->document);
   if (!written.Succeeded()) {
     OfferSaveAs(request, written.Error().message);
     co_return;
@@ -2902,7 +2901,7 @@ View CompanionPreview(std::shared_ptr<FilePlugins> plugins, Tab tab, EditorProvi
   if (instance) {
     const auto snapshot = tab->content.Snapshot();
     freeide::plugins::EditorPreview preview{tab->id, snapshot->revision, name,
-        std::shared_ptr<const std::string>(snapshot, &snapshot->text)};
+        std::make_shared<const std::string>(snapshot->document.GetText())};
     body = ProvideEnvironment(std::move(preview), Scope([instance] { return instance->content; }).With(Grow()));
   } else if (!error->empty()) {
     body = Text(l10n::preview_failed).With(Padding(12.0F), Foreground(theme.colors.error));
@@ -2943,7 +2942,7 @@ View CodeDocumentPage(WorkbenchActions actions, Tab tab, bool active) {
   const auto editor = ce::UseCodeEditor();
   const auto focus = UseViewHandle();
   const auto document_state = UseState(std::optional<ce::Document>{});
-  if (!document_state.Get()) document_state = ce::Document(tab->content.Snapshot()->text);
+  if (!document_state.Get()) document_state = ce::Document::FromSnapshot(tab->content.Snapshot()->document);
   const bool available = active && !actions.workspace->closing.Get();
   const auto name = tab->Name();
   const auto language = tab->IsReadOnly() ? std::string_view{} : SourceLanguageFor(name);
@@ -2957,7 +2956,7 @@ View CodeDocumentPage(WorkbenchActions actions, Tab tab, bool active) {
       .active = active,
       .available = available,
       .read_only = tab->IsReadOnly(),
-      .changed = [tab](std::string text) { tab->content.Publish(std::move(text)); },
+      .changed = [tab](ce::DocumentSnapshot snapshot) { tab->content.Publish(std::move(snapshot)); },
       .status_source = tab->status_source,
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
       .command_shortcut = [actions, tab](const KeyEvent& event) {

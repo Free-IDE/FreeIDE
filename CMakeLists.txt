@@ -139,9 +139,9 @@ huxerui_use_library(${PROJECT_NAME}
 
 # CodeEditor now embeds its own core. FreeIDE still needs SweetLine's syntax profiles.
 FetchContent_Declare(freeide_sweetline
-    URL https://codeload.github.com/FinalScave/SweetLine/tar.gz/64665d94c8421372cbdce0f74daeb7b8a414d422
-    URL_HASH SHA256=cd62265f079608090f42c268c14f7bb13b2c3c0819605a57a58a7283c03a3e24
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    GIT_REPOSITORY https://github.com/FinalScave/SweetLine.git
+    GIT_TAG 31a5fe3f8411aada3324d1388312b1581d284ac9
+    GIT_SUBMODULES ""
     SOURCE_SUBDIR _freeide_source_only
 )
 FetchContent_MakeAvailable(freeide_sweetline)
@@ -174,6 +174,11 @@ if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
         add_library(SweetLine3p::Oniguruma ALIAS freeide_ios_oniguruma)
     endif ()
     add_subdirectory("${freeide_sweetline_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/sweetline" EXCLUDE_FROM_ALL)
+
+    # SweetLine 2.0 uses std::unique_lock without including <mutex>.
+    set_property(SOURCE "${freeide_sweetline_SOURCE_DIR}/src/syntax.cpp"
+        TARGET_DIRECTORY sweetline_core_objects APPEND PROPERTY COMPILE_OPTIONS
+        "$<$<CXX_COMPILER_ID:MSVC>:/FImutex>" "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-include;mutex>")
 
     FetchContent_Declare(nlohmann_json
         URL https://codeload.github.com/nlohmann/json/tar.gz/refs/tags/v3.12.0

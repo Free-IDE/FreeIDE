@@ -155,6 +155,9 @@ void FileOpenRouting(const File& root) {
   const auto binary = root.Child("sample.unknown");
   const auto large = root.Child("large.cpp");
   const auto invalid = root.Child("invalid.txt");
+  const auto mapped = root.Child("mapped.cpp");
+  const auto million = std::string(1024 * 1024 - 1, 'a') + "中\r\nint value = 42;";
+  Check(mapped.WriteString(million), "Write a file above the mapping threshold");
   const std::string split_unicode = std::string(65535, ' ') + "中\r\nint x;";
   Check(large.WriteString(split_unicode) && invalid.WriteBytes(Bytes{std::byte{0xe4}, std::byte{0xb8}}),
         "Write UTF-8 boundary fixtures");
@@ -172,21 +175,37 @@ void FileOpenRouting(const File& root) {
       try {
         for (const auto& text : {plain, unknown, empty, malformed_json}) {
           const auto result = co_await folio::ResolveFileOpen({text, FileType::File, false});
-          Check(result.Succeeded() && result.Value() && *result.Value() == text.ReadString().Value(),
+          Check(result.Succeeded() && result.Value() && result.Value()->GetText() == text.ReadString().Value(),
                 "Open plain, unknown, empty and malformed JSON files as text");
         }
         const auto markdown_result = co_await folio::ResolveFileOpen({markdown, FileType::File, false});
-        Check(markdown_result.Succeeded() && markdown_result.Value() && *markdown_result.Value() == markdown_text,
+        Check(markdown_result.Succeeded() && markdown_result.Value() && markdown_result.Value()->GetText() == markdown_text,
               "Open Markdown as plain text with literal markup and original line endings");
         const auto json_result = co_await folio::ResolveFileOpen({json, FileType::File, false});
-        Check(json_result.Succeeded() && json_result.Value() && *json_result.Value() == json_text,
+        Check(json_result.Succeeded() && json_result.Value() && json_result.Value()->GetText() == json_text,
               "Open JSON as plain text with original whitespace and Unicode");
         const auto large_result = co_await folio::ResolveFileOpen({large, FileType::File, false});
-        Check(large_result.Succeeded() && large_result.Value() == split_unicode,
+        Check(large_result.Succeeded() && large_result.Value() && large_result.Value()->GetText() == split_unicode,
               "Preserve Unicode split across two read buffers and the original line endings");
+        const auto loaded = co_await folio::ResolveFileOpen({mapped, FileType::File, true});
+        Check(loaded.Succeeded() && loaded.Value() && loaded.Value()->GetLineText(1) == "int value = 42;",
+              "Open a large CRLF document");
+        const auto fork = huxerui::codeeditor::Document::FromSnapshot(*loaded.Value()).CreateSnapshot();
+        Check(fork.GetByteChunk(0).data() == loaded.Value()->GetByteChunk(0).data(),
+              "Opening an editor shares the saved pages");
+        Check(mapped.WriteString("external") && fork.GetText() == million &&
+                  !folio::CommitSourceFile(mapped, fork, fork).Succeeded() && mapped.ReadString().Value() == "external",
+              "External truncation preserves snapshots and prevents overwriting the new content");
         for (const auto& external : {pdf, binary, invalid}) {
           const auto result = co_await folio::ResolveFileOpen({external, FileType::File, false});
           Check(result.Succeeded() && !result.Value(), "Route non-text files to the system");
+        }
+        for (char byte : {'\0', '\v', '\x1f', '\x7f', '\x80'}) {
+          std::string block(128, 'a');
+          block[63] = byte;
+          Check(binary.WriteBytes(std::as_bytes(std::span(block))), "Write a non-text byte inside a full validation block");
+          auto result = co_await folio::ResolveFileOpen({binary, FileType::File, false});
+          Check(result.Succeeded() && !result.Value(), "Reject binary and malformed UTF-8 inside full blocks");
         }
       } catch (const std::exception& error) {
         failure = error.what();
@@ -222,13 +241,15 @@ void SourceFileSaving(const File& directory) {
       std::filesystem::perms::owner_exec;
   std::filesystem::permissions(path, permissions);
 #endif
-  Check(folio::CommitSourceFile(file, original, updated).Succeeded() && file.ReadString().Value() == updated,
+  const auto before = huxerui::codeeditor::Document(original).CreateSnapshot();
+  const auto after = huxerui::codeeditor::Document(updated).CreateSnapshot();
+  Check(folio::CommitSourceFile(file, before, after).Succeeded() && file.ReadString().Value() == updated,
         "Saving source preserves UTF-8 bytes");
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
   Check(std::filesystem::status(path).permissions() == permissions, "Saving retains executable and access bits");
 #endif
   Check(file.WriteString("external edit"), "Simulate an external source edit");
-  Check(!folio::CommitSourceFile(file, updated, original).Succeeded() && file.ReadString().Value() == "external edit",
+  Check(!folio::CommitSourceFile(file, after, before).Succeeded() && file.ReadString().Value() == "external edit",
         "A conflicting external edit is never overwritten");
   for (const auto& entry : std::filesystem::directory_iterator(std::filesystem::path(directory.Path()))) {
     Check(!entry.path().filename().string().starts_with(".freeide-"), "Saving cleans staging files after conflicts");
@@ -783,29 +804,29 @@ void FindReplaceFlow(const char* package_path, Size viewport) {
 void DocumentSnapshotFlow(const File& file) {
   using namespace folio;
   const auto disk = TextSnapshot::Create("A");
-  Check(file.WriteString(disk->text), "Seed the document snapshot fixture");
+  Check(file.WriteString(disk->document.GetText()), "Seed the document snapshot fixture");
   DocumentContent document(disk);
   Check(!document.Dirty(disk), "Loaded document shares its initial saved snapshot");
-  document.Publish("AB");
+  document.Publish(huxerui::codeeditor::Document("AB").CreateSnapshot());
   const auto saving = document.Snapshot();
-  document.Publish("AB");
+  document.Publish(huxerui::codeeditor::Document("AB").CreateSnapshot());
   Check(document.Snapshot() == saving, "Duplicate notifications do not invalidate in-flight previews");
-  document.Publish("ABC");
-  Check(CommitSourceFile(file, disk->text, saving->text).Succeeded() && file.ReadString().Value() == "AB" &&
-            document.Snapshot()->text == "ABC" && document.Dirty(saving),
+  document.Publish(huxerui::codeeditor::Document("ABC").CreateSnapshot());
+  Check(CommitSourceFile(file, disk->document, saving->document).Succeeded() && file.ReadString().Value() == "AB" &&
+            document.Snapshot()->document.GetText() == "ABC" && document.Dirty(saving),
         "Saving the captured version must not acknowledge a newer edit");
   Check(file.WriteString("external"), "Simulate a conflicting disk edit");
   const auto retry = document.Snapshot();
-  Check(!CommitSourceFile(file, saving->text, retry->text).Succeeded() && file.ReadString().Value() == "external" &&
+  Check(!CommitSourceFile(file, saving->document, retry->document).Succeeded() && file.ReadString().Value() == "external" &&
             document.Snapshot() == retry && document.Dirty(saving),
         "An external conflict preserves both versions and the last successful baseline");
-  document.Publish("AB");
+  document.Publish(huxerui::codeeditor::Document("AB").CreateSnapshot());
   Check(!document.Dirty(saving) && document.Snapshot()->revision == saving->revision + 2,
         "Undo restores saved bytes without reusing a revision");
   DocumentContent draft(TextSnapshot::Create({}));
   Check(!draft.Dirty(nullptr), "An empty unsaved draft needs no save prompt");
-  draft.Publish("新文档");
-  Check(draft.Dirty(nullptr) && document.Snapshot()->text == "AB", "Draft content is isolated from other documents");
+  draft.Publish(huxerui::codeeditor::Document("新文档").CreateSnapshot());
+  Check(draft.Dirty(nullptr) && document.Snapshot()->document.GetText() == "AB", "Draft content is isolated from other documents");
 }
 
 void CapturedCommandTargets() {

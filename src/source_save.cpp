@@ -1,6 +1,7 @@
 #include "source_save.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
@@ -17,27 +18,46 @@ std::string StageName() {
 
 using namespace huxerui;
 
-IoResult<void> CommitSourceFile(const File& target, const std::string& expected, const std::string& text) {
+IoResult<void> CommitSourceFile(const File& target, const codeeditor::DocumentSnapshot& expected,
+                                const codeeditor::DocumentSnapshot& text) {
   const auto parent = target.Parent();
   if (!parent) return IoResult<void>::Failure({IoErrorCode::Unsupported, "The file has no parent directory"});
 
   const auto staged = parent->Child(StageName() + ".tmp");
   auto output = staged.OpenRandomAccess(FileAccessMode::WriteOnly, FileOpenMode::CreateNew);
   if (!output.Succeeded()) return IoResult<void>::Failure(output.Error());
-  const auto written = text.empty() ? IoResult<void>::Success() : output.Value().WriteAt(0, std::as_bytes(std::span(text)));
+  auto written = IoResult<void>::Success();
+  for (std::size_t offset = 0; offset < text.GetByteLength() && written.Succeeded();) {
+    const auto chunk = text.GetByteChunk(offset);
+    written = output.Value().WriteAt(offset, std::as_bytes(std::span(chunk)));
+    offset += chunk.size();
+  }
   const auto closed = output.Value().Close();
   if (!written.Succeeded() || !closed.Succeeded()) {
     (void)staged.Delete();
     return written.Succeeded() ? closed : written;
   }
-  const auto current = target.ReadBytes();
-  if (!current.Succeeded()) {
+  const auto verify = [&]() -> IoResult<void> {
+    auto input = target.OpenRead();
+    if (!input.Succeeded()) return IoResult<void>::Failure(input.Error());
+    std::array<std::byte, 64 * 1024> buffer;
+    std::size_t offset = 0;
+    while (true) {
+      const auto chunk = expected.GetByteChunk(offset);
+      const auto count = chunk.empty() ? 1 : std::min(chunk.size(), buffer.size());
+      auto read = input.Value().Read(std::span(buffer).first(count));
+      if (!read.Succeeded()) return IoResult<void>::Failure(read.Error());
+      if (!read.Value() && chunk.empty()) return IoResult<void>::Success();
+      if (!read.Value() || chunk.substr(0, read.Value()) !=
+                               std::string_view(reinterpret_cast<const char*>(buffer.data()), read.Value())) {
+        return IoResult<void>::Failure({IoErrorCode::AlreadyExists, "The original file changed outside " FREEIDE_APP_NAME});
+      }
+      offset += read.Value();
+    }
+  }();
+  if (!verify.Succeeded()) {
     (void)staged.Delete();
-    return IoResult<void>::Failure(current.Error());
-  }
-  if (!std::ranges::equal(current.Value(), std::as_bytes(std::span(expected)))) {
-    (void)staged.Delete();
-    return IoResult<void>::Failure({IoErrorCode::AlreadyExists, "The original file changed outside " FREEIDE_APP_NAME});
+    return verify;
   }
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
   // Replacing a source file must preserve its executable and access bits.

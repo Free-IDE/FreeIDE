@@ -277,7 +277,7 @@ View EditorPane(Fixture* state, bool second) {
       .document = second ? state->second_document : state->first_document,
       .language = "text", .filename = second ? "second.txt" : "first.txt",
       .find = UseState(folio::FindPanelState{}), .focus = UseViewHandle(),
-      .active = true, .available = true, .read_only = false, .changed = [](std::string) {},
+      .active = true, .available = true, .read_only = false, .changed = [](huxerui::codeeditor::DocumentSnapshot) {},
       .status_source = second ? state->right : state->left,
   });
 }

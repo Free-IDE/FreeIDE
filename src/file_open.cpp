@@ -13,17 +13,45 @@
 #include <ShlObj_core.h>
 #elif defined(__linux__) && !defined(__ANDROID__)
 #include <gio/gio.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #endif
 
 namespace folio {
 namespace {
 using namespace huxerui;
 
-bool HasBinaryBytes(std::string_view bytes) {
-  return std::ranges::any_of(bytes, [](unsigned char byte) {
-    return (byte < 0x20 && byte != '\t' && byte != '\n' && byte != '\r' && byte != '\f') || byte == 0x7f;
-  });
-}
+// Keep the common ASCII path in one vectorizable pass. A non-ASCII byte
+// anywhere requires validating the full UTF-8 stream, including read boundaries.
+class SourceValidation {
+ public:
+  bool Accept(std::string_view bytes) {
+    while (bytes.size() >= 64) {
+      unsigned char flags = 0;
+      for (unsigned i = 0; i < 64; ++i) flags |= Classify(bytes[i]);
+      if (flags & binary) return false;
+      flags_ |= flags;
+      bytes.remove_prefix(64);
+    }
+    for (unsigned char byte : bytes) flags_ |= Classify(byte);
+    return !(flags_ & binary);
+  }
+
+  bool Finish(std::string_view text) const {
+    return !text.starts_with("%PDF-") && (!(flags_ & non_ascii) || ValidUtf8(text));
+  }
+
+ private:
+  static constexpr unsigned char binary = 1, non_ascii = 0x80;
+  static unsigned char Classify(unsigned char byte) {
+    // Bitwise comparisons allow the compiler to test a vector of bytes together.
+    const bool control = ((byte < 0x20) & (byte != '\t') & (byte != '\n') & (byte != '\r') &
+                          (byte != '\f')) | (byte == 0x7f);
+    return (byte & non_ascii) | static_cast<unsigned char>(control);
+  }
+
+  unsigned char flags_ = 0;
+};
 
 bool HasBinaryExtension(std::string_view name) {
   const auto dot = name.rfind('.');
@@ -41,46 +69,101 @@ bool HasBinaryExtension(std::string_view name) {
   return std::ranges::find(binary_extensions, extension) != binary_extensions.end();
 }
 
-using OpenResult = IoResult<std::optional<std::string>>;
-
-OpenResult FinishOpen(std::string document) {
-  if (document.starts_with("%PDF-") || !ValidUtf8(document)) return OpenResult::Success(std::nullopt);
-  return OpenResult::Success(std::move(document));
+SourceOpenResult FinishOpen(std::string document, const SourceValidation& validation) {
+  if (!validation.Finish(document)) return SourceOpenResult::Success(std::nullopt);
+  return SourceOpenResult::Success(codeeditor::Document(std::move(document)).CreateSnapshot());
 }
 
 #if defined(__linux__) && !defined(__ANDROID__)
-// Keep the original bytes for conflict detection even if another program overwrites
-// the file in place. Read and validate in one worker job, without a UI hop per block.
-OpenResult ReadLocalSource(FileSource source, File local) {
-  auto opened = source.Reference() ? source.Reference()->OpenRead() : local.OpenRead();
-  if (!opened.Succeeded()) return OpenResult::Failure(opened.Error());
+// Map a private backing file. A direct mapping of the user's inode can change under
+// the saved snapshot or raise SIGBUS when another process truncates the source.
+class MappedInput {
+ public:
+  explicit MappedInput(std::size_t size) : size_(size) {
+    if (fd_ >= 0 && ftruncate(fd_, size_) == 0) {
+      data_ = mmap(nullptr, size_, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, 0);
+    }
+  }
+  MappedInput(const MappedInput&) = delete;
+  MappedInput& operator=(const MappedInput&) = delete;
+  ~MappedInput() {
+    Unmap();
+    if (fd_ >= 0) close(fd_);
+  }
 
+  std::optional<SourceOpenResult> Read(InputStream& input) {
+    if (data_ == MAP_FAILED) return std::nullopt;
+    SourceValidation validation;
+    std::span bytes(static_cast<std::byte*>(data_), size_);
+    while (!bytes.empty()) {
+      auto read = input.Read(bytes.first(std::min<std::size_t>(bytes.size(), 1024 * 1024)));
+      if (!read.Succeeded()) return SourceOpenResult::Failure(read.Error());
+      if (!read.Value()) return std::nullopt;
+      const std::string_view block(reinterpret_cast<const char*>(bytes.data()), read.Value());
+      if (!validation.Accept(block)) return SourceOpenResult::Success(std::nullopt);
+      bytes = bytes.subspan(read.Value());
+    }
+    std::byte extra;
+    auto eof = input.Read(std::span(&extra, 1));
+    if (!eof.Succeeded()) return SourceOpenResult::Failure(eof.Error());
+    if (eof.Value()) return std::nullopt;
+    const std::string_view text(static_cast<const char*>(data_), size_);
+    if (!validation.Finish(text)) return SourceOpenResult::Success(std::nullopt);
+    Unmap();
+    auto document = codeeditor::Document::FromFile(File("/proc/self/fd/" + std::to_string(fd_)));
+    if (document.GetByteLength() != size_) return std::nullopt;
+    return SourceOpenResult::Success(document.CreateSnapshot());
+  }
+
+ private:
+  void Unmap() {
+    if (data_ != MAP_FAILED) munmap(data_, size_);
+    data_ = MAP_FAILED;
+  }
+
+  int fd_ = memfd_create("FreeIDE-source", MFD_CLOEXEC);
+  std::size_t size_;
+  void* data_ = MAP_FAILED;
+};
+
+SourceOpenResult ReadLocalSource(FileSource source, File local) {
+  auto opened = source.Reference() ? source.Reference()->OpenRead() : local.OpenRead();
+  if (!opened.Succeeded()) return SourceOpenResult::Failure(opened.Error());
+
+  SourceValidation validation;
   std::string document;
   const auto info = local.Stat();
+  if (info.Succeeded() && info->size >= 1024 * 1024 && info->size <= SIZE_MAX) {
+    MappedInput mapped(info->size);
+    if (auto result = mapped.Read(opened.Value())) return std::move(*result);
+    // Mapping unavailable or size changed during the read. Reopen through the grant.
+    opened = source.Reference() ? source.Reference()->OpenRead() : local.OpenRead();
+    if (!opened.Succeeded()) return SourceOpenResult::Failure(opened.Error());
+  }
   std::array<std::byte, 64 * 1024> buffer;
   while (true) {
     const auto read = opened.Value().Read(buffer);
-    if (!read.Succeeded()) return OpenResult::Failure(read.Error());
+    if (!read.Succeeded()) return SourceOpenResult::Failure(read.Error());
     if (!read.Value()) break;
     const std::string_view text(reinterpret_cast<const char*>(buffer.data()), read.Value());
-    if (HasBinaryBytes(text)) return OpenResult::Success(std::nullopt);
+    if (!validation.Accept(text)) return SourceOpenResult::Success(std::nullopt);
     if (document.empty() && info.Succeeded()) {
       document.reserve(std::min<std::uint64_t>(info->size, 64 * 1024 * 1024));
     }
     document.append(text);
   }
-  return FinishOpen(std::move(document));
+  return FinishOpen(std::move(document), validation);
 }
 #endif
 
 } // namespace
 
-huxerui::Task<huxerui::IoResult<std::optional<std::string>>> ResolveFileOpen(FileSource source) {
+huxerui::Task<SourceOpenResult> ResolveFileOpen(FileSource source) {
   if (source.Type() != FileType::File) {
-    co_return OpenResult::Failure({IoErrorCode::Unsupported, "Expected a file"});
+    co_return SourceOpenResult::Failure({IoErrorCode::Unsupported, "Expected a file"});
   }
   const auto name = source.Name();
-  if (HasBinaryExtension(name)) co_return OpenResult::Success(std::nullopt);
+  if (HasBinaryExtension(name)) co_return SourceOpenResult::Success(std::nullopt);
 
   const auto local = source.AsFile();
 #if defined(__linux__) && !defined(__ANDROID__)
@@ -91,18 +174,19 @@ huxerui::Task<huxerui::IoResult<std::optional<std::string>>> ResolveFileOpen(Fil
 #endif
   auto opened = source.Reference() ? co_await source.Reference()->OpenReadAsync()
                                    : co_await local->OpenReadAsync();
-  if (!opened.Succeeded()) co_return OpenResult::Failure(opened.Error());
+  if (!opened.Succeeded()) co_return SourceOpenResult::Failure(opened.Error());
+  SourceValidation validation;
   std::string document;
   while (true) {
     auto chunk = co_await opened.Value().ReadAsync(64 * 1024);
-    if (!chunk.Succeeded()) co_return OpenResult::Failure(chunk.Error());
+    if (!chunk.Succeeded()) co_return SourceOpenResult::Failure(chunk.Error());
     const auto& bytes = chunk.Value();
     if (bytes.empty()) break;
     const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-    if (HasBinaryBytes(text)) co_return OpenResult::Success(std::nullopt);
+    if (!validation.Accept(text)) co_return SourceOpenResult::Success(std::nullopt);
     document.append(text);
   }
-  co_return FinishOpen(std::move(document));
+  co_return FinishOpen(std::move(document), validation);
 }
 
 #if !defined(__APPLE__)

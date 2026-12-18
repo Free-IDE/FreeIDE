@@ -1,0 +1,100 @@
+--- a/include/huxerui/codeeditor/model.h
++++ b/include/huxerui/codeeditor/model.h
+@@ -87,6 +87,9 @@
+   /// Captures an O(1), immutable, thread-safe snapshot of the current document revision.
+   DocumentSnapshot CreateSnapshot() const;
+ 
++  /// Fork an independent editor over immutable text pages, without copying bytes.
++  static Document FromSnapshot(const DocumentSnapshot& snapshot);
++
+   /// Returns the number of logical lines, including an empty trailing line.
+   std::size_t GetLineCount() const;
+ 
+@@ -163,6 +166,9 @@
+ 
+   /// Returns an owned UTF-8 copy of the entire snapshot.
+   std::string GetText() const;
++
++  /// Contiguous bytes at offset, valid while this snapshot is retained. Empty at EOF.
++  std::string_view GetByteChunk(std::size_t offset) const;
+ 
+   bool operator==(const DocumentSnapshot&) const = default;
+ 
+--- a/src/core/piece_tree.h
++++ b/src/core/piece_tree.h
+@@ -137,6 +137,8 @@
+ 
+   size_t getByteOffsetFromPosition(const TextPosition& position) const;
+ 
++  std::string_view byteChunk(size_t byte_offset) const;
++
+   uint8_t byteAt(size_t byte_offset) const;
+ 
+   const std::shared_ptr<const PieceTreeNode>& root() const noexcept { return m_root_; }
+@@ -167,6 +169,7 @@
+   static constexpr size_t kEditPageBytes = 64 * 1024;
+ 
+   PieceTree() = default;
++  explicit PieceTree(const PieceTreeSnapshot& snapshot) : m_root_(snapshot.root()) {}
+   explicit PieceTree(U8String&& text);
+   explicit PieceTree(const U8String& text);
+   explicit PieceTree(UniquePtr<TextBuffer>&& buffer);
+--- a/src/core/document.h
++++ b/src/core/document.h
+@@ -22,6 +22,7 @@
+   explicit CoreDocument(const U8String& original_string);
+   explicit CoreDocument(const U16String& original_string);
+   explicit CoreDocument(UniquePtr<TextBuffer>&& original_buffer);
++  explicit CoreDocument(const PieceTreeSnapshot& snapshot) : m_tree_(snapshot) {}
+   ~CoreDocument();
+ 
+   // --- Document metrics ---
+--- a/src/core/piece_tree.cpp
++++ b/src/core/piece_tree.cpp
+@@ -515,8 +515,13 @@
+ }
+ 
+ uint8_t PieceTreeSnapshot::byteAt(size_t byte_offset) const {
++  const auto chunk = byteChunk(byte_offset);
++  return chunk.empty() ? 0 : static_cast<uint8_t>(chunk.front());
++}
++
++std::string_view PieceTreeSnapshot::byteChunk(size_t byte_offset) const {
+   if (!m_root_ || byte_offset >= getByteLength()) {
+-    return 0;
++    return {};
+   }
+   const PieceTreeNode* node = m_root_.get();
+   size_t rem = byte_offset;
+@@ -531,11 +536,11 @@
+   }
+   for (const PieceTreeSpan& piece : node->pieces) {
+     if (rem < piece.byte_length) {
+-      return static_cast<uint8_t>(piece.data()[rem]);
++      return {piece.data() + rem, piece.byte_length - rem};
+     }
+     rem -= piece.byte_length;
+   }
+-  return 0;
++  return {};
+ }
+ 
+ bool PieceTreeSnapshot::verifyInvariants() const {
+--- a/src/codeeditor/model.cpp
++++ b/src/codeeditor/model.cpp
+@@ -212,6 +212,15 @@
+ #endif
+ }
+ 
++Document Document::FromSnapshot(const DocumentSnapshot& snapshot) {
++  if (!snapshot.IsValid()) return Document{};
++  return Document(std::make_shared<CoreDocument>(snapshot.data_->snapshot));
++}
++
++std::string_view DocumentSnapshot::GetByteChunk(std::size_t offset) const {
++  return IsValid() ? data_->snapshot.byteChunk(offset) : std::string_view{};
++}
++
+ DocumentSnapshot Document::CreateSnapshot() const {
+   if (!core_) {
+     return {};

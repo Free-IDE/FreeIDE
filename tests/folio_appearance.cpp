@@ -42,25 +42,42 @@ double Luminance(Color color) {
   return 0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue);
 }
 
+ce::DecorationResult Analyze(SourceAnalysis& analysis, const ce::DecorationContext& request) {
+  ce::DecorationResult result;
+  analysis.Analyze(request, [&](ce::DecorationResult next) {
+    result = std::move(next);
+    return true;
+  }, [] { return false; });
+  return result;
+}
+
 void SourceHighlighting() {
-  const auto& cpp = DefaultSyntaxPresentation().highlight;
+  SourceAnalysis cpp("cpp");
   std::string text = "/* start\r\n";
   for (int i = 0; i < 80; ++i) text += "int value = 42;\r\n";
-  text += "*/\r\n" + std::string(4096, 'x') + "\r\nint value = 42;";
-  const auto document = ce::Document(std::move(text)).CreateSnapshot();
-  const auto result = HighlightSource(document, {80, 83}, cpp, "cpp", Color::White(), [] { return false; });
-  const auto& spans = result.decorations.syntax_spans;
+  text += "*/\r\nint x; //" + std::string(100000, 'x') + "\r\nint value = 42;";
+  ce::DecorationContext request;
+  request.document = ce::Document(text).CreateSnapshot();
+  request.visible_line_range = {80, 83};
+  const auto spans = Analyze(cpp, request).syntax_spans;
   Check(spans.mode == ce::ApplyMode::ReplaceRange && !spans.values.contains(79),
         "Distant viewport publishes only visible rows");
-  Check(!spans.values.contains(82) && spans.values.at(83).size() >= 2,
-        "A long line does not suppress highlighting of subsequent lines");
+  Check(!spans.values.at(82).empty() && spans.values.at(83).size() >= 2,
+        "A very long line keeps its prefix and does not suppress later lines");
   Check(spans.values.at(80).front().style_id != spans.values.at(83).front().style_id,
         "A multiline comment beginning more than 64 lines above the viewport changes the visible syntax");
-  const auto sample = CompileSyntaxHighlighter(
-      R"json({"name":"sample","fileSuffixes":[".demo"],"states":{"default":[{"pattern":"print","style":"keyword"}]}})json", "sample");
-  const auto small = ce::Document("\xF0\x9F\x98\x80 print").CreateSnapshot();
-  const auto custom = HighlightSource(small, {0, 0}, sample, "sample", Color::White(), [] { return false; });
-  const auto& token = custom.decorations.syntax_spans.values.at(0).front();
+  request.document = ce::Document(text.substr(10)).CreateSnapshot();
+  request.text_revision = 1;
+  request.text_changes.push_back({{{0, 0}, {1, 0}}, "/* start\r\n", ""});
+  request.visible_line_range = {79, 79};
+  Check(Analyze(cpp, request).syntax_spans.values.at(79) == spans.values.at(83),
+        "Removing a distant comment opener updates the cached state after a line deletion");
+  SourceAnalysis sample("sample", CompileSyntaxHighlighter(
+      R"json({"name":"sample","fileSuffixes":[".demo"],"states":{"default":[{"pattern":"print","style":"keyword"}]}})json", "sample"));
+  request = {};
+  request.document = ce::Document("\xF0\x9F\x98\x80 print").CreateSnapshot();
+  request.visible_line_range = {0, 0};
+  const auto token = Analyze(sample, request).syntax_spans.values.at(0).front();
   Check(token.column == 3 && token.length == 5, "Custom syntax uses UTF-16 columns after supplementary characters");
 }
 
@@ -495,9 +512,12 @@ void CodeSettingsPersistence(const File& directory) {
         Check(restored.Get().editor.code_font == "Cascadia Mono", "The code font survives reopening settings");
         const auto rule = restored.SyntaxFor("main.demo");
         Check(rule && rule->name == "sample", "The grammar and its suffix survive reopening settings");
-        SyntaxState state;
-        const auto spans = rule->highlight("print value", rule->name, Color::White(), state);
-        Check(spans.size() == 1 && spans[0].range.start == 0 && spans[0].range.end == 5,
+        SourceAnalysis analysis(rule->name, rule->highlight);
+        ce::DecorationContext request;
+        request.document = ce::Document("print value").CreateSnapshot();
+        request.visible_line_range = {0, 0};
+        const auto spans = Analyze(analysis, request).syntax_spans.values.at(0);
+        Check(spans.size() == 1 && spans[0].column == 0 && spans[0].length == 5,
               "The installed grammar highlights the configured token");
         Check(restored.InstallSyntax(R"json({"name":"sample","fileSuffixes":[".new"],"states":{"default":[{"pattern":"let","style":"keyword"}]}})json").empty(),
               "A rule with the same name replaces the installed grammar");

@@ -1,4 +1,6 @@
-#include "syntax_highlight.h"
+#include "source_highlight.h"
+
+#include <atomic>
 
 #include <algorithm>
 #include <mutex>
@@ -8,7 +10,7 @@
 #include <unordered_map>
 #include <utility>
 
-#include <sweetline/highlight.h>
+#include <sweetline/sweetline.h>
 
 namespace folio {
 namespace {
@@ -38,131 +40,171 @@ std::optional<huxerui::Color> TokenColor(std::string_view name, bool dark) {
     return dark ? Color::Rgb(166, 174, 186) : Color::Rgb(88, 98, 113);
   }
   if (name == "class" || name == "type" || name == "annotation" || name == "function" ||
-      name == "builtin" || name == "selector" || name == "url") {
+      name == "method" || name == "builtin" || name == "selector" || name == "url") {
     return dark ? Color::Rgb(143, 204, 251) : Color::Rgb(25, 91, 148);
   }
   return std::nullopt;
 }
 
-std::vector<huxerui::TextOffset> Utf16Boundaries(std::string_view code) {
-  std::vector<huxerui::TextOffset> offsets;
-  offsets.reserve(code.size() + 1);
-  huxerui::TextOffset offset = 0;
-  for (const unsigned char byte : code) {
-    if ((byte & 0xC0) != 0x80) {
-      offsets.push_back(offset);
-      offset += byte >= 0xF0 ? 2 : 1;
-    }
+constexpr const char* style_names[] = {
+    "keyword", "preprocessor", "macro", "string", "character", "escape", "number", "constant", "comment",
+    "class", "type", "annotation", "function", "builtin", "selector", "url", "method"};
+constexpr std::uint32_t style_base = 0x01000000U;
+
+std::uint32_t CountBreaks(std::string_view text) {
+  std::uint32_t breaks = 0;
+  for (std::size_t i = 0; i < text.size(); ++i) {
+    if (text[i] == '\r' || text[i] == '\n') ++breaks;
+    if (text[i] == '\r' && i + 1 < text.size() && text[i + 1] == '\n') ++i;
   }
-  offsets.push_back(offset);
-  return offsets;
+  return breaks;
 }
 
-std::vector<SyntaxHighlight> ExtractHighlights(sweetline::HighlightEngine& engine,
-                                               sweetline::TextAnalyzer& analyzer,
-                                               const std::string& code, huxerui::Color background,
-                                               SyntaxState& state) {
-  static_assert(sweetline::SyntaxRule::kDefaultStateId == SyntaxState{}.id);
-  if (code.empty() || code.size() > max_syntax_line_bytes) return {};
-  sweetline::LineAnalyzeResult line;
-  analyzer.analyzeLine(code, {.start_state = state.id}, line);
-  state.id = line.end_state;
-  const auto offsets = Utf16Boundaries(code);
-  const bool dark = 0.2126F * background.red + 0.7152F * background.green + 0.0722F * background.blue < 0.5F;
-  std::vector<SyntaxHighlight> result;
-  huxerui::TextOffset end = 0;
-  for (const auto& span : line.highlight.spans) {
-    const auto first = span.range.start.index;
-    const auto last = span.range.end.index;
-    if (first >= last || last >= offsets.size() || offsets[first] < end) continue;
-    if (const auto color = TokenColor(engine.getStyleName(span.style_id), dark)) {
-      end = offsets[last];
-      result.push_back({{offsets[first], end}, *color});
-    }
-  }
-  return result;
-}
-
-class SweetLineHighlighter {
+class SnapshotLines final : public sweetline::LineSource {
  public:
-  std::vector<SyntaxHighlight> Highlight(const std::string& code, std::string_view language,
-                                         huxerui::Color background, SyntaxState& state) {
-    const auto profile = std::ranges::find_if(profiles, [&](const auto& entry) { return entry.language.id == language; });
-    if (profile == std::end(profiles)) {
-      return {};
-    }
+  ce::DocumentSnapshot document;
 
-    const std::scoped_lock lock(mutex_);
-    auto [entry, inserted] = analyzers_.try_emplace(std::string(language));
-    auto& analyzer = entry->second;
-    if (inserted) {
-      try {
-        engine_.compileSyntaxFromJson(std::string(profile->syntax));
-        analyzer = engine_.createAnalyzerBySyntaxName(entry->first);
-      } catch (const sweetline::SyntaxCompileError&) {
-        return {};
-      }
-    }
-    if (!analyzer) {
-      return {};
-    }
-
-    return ExtractHighlights(engine_, *analyzer, code, background, state);
+  std::uint32_t lineCount() const override {
+    return static_cast<std::uint32_t>(std::min<std::size_t>(document.GetLineCount(), UINT32_MAX));
   }
 
- private:
-  std::mutex mutex_;
-  sweetline::HighlightEngine engine_{sweetline::HighlightConfig{.show_index = true}};
-  std::unordered_map<std::string, std::shared_ptr<sweetline::TextAnalyzer>> analyzers_;
+  bool readLine(std::uint32_t line, std::string_view& view, std::string& scratch) const override {
+    if (line >= lineCount()) return false;
+    constexpr std::size_t limit = 24576;
+    scratch = document.GetLineColumns(line) > limit ? document.GetLineSlice(line, 0, limit)
+                                                    : document.GetLineText(line);
+    view = scratch;
+    return true;
+  }
 };
 
 } // namespace
 
-const SyntaxPresentation& DefaultSyntaxPresentation() {
-  static const auto presentation = [] {
-    constexpr std::pair<std::string_view, std::string_view> aliases[]{
-        {"c++", "cpp"}, {"cc", "cpp"}, {"cxx", "cpp"}, {"c#", "csharp"}, {"cs", "csharp"},
-        {"js", "javascript"}, {"ts", "typescript"}, {"py", "python"}, {"kt", "kotlin"}, {"rs", "rust"},
-        {"bash", "shell"}, {"sh", "shell"}, {"zsh", "shell"}, {"yml", "yaml"},
-    };
-    SyntaxPresentation result;
-    result.languages.reserve(std::size(profiles));
-    for (const auto& profile : profiles) {
-      SyntaxLanguage language{std::string(profile.language.id), std::string(profile.language.label)};
-      for (const auto& [alias, id] : aliases) {
-        if (id == language.id) {
-          language.aliases.emplace_back(alias);
-        }
-      }
-      result.languages.push_back(std::move(language));
+void ConfigureSyntaxColors(ce::EditorTheme& theme) {
+  const auto bg = theme.background_color;
+  const bool dark = 0.2126F * bg.red + 0.7152F * bg.green + 0.0722F * bg.blue < 0.5F;
+  for (std::uint32_t i = 0; i < std::size(style_names); ++i) {
+    if (auto color = TokenColor(style_names[i], dark)) {
+      theme.text_styles.insert_or_assign(style_base + i + 1, ce::EditorTextStyle{*color});
     }
-    result.highlight = [](const std::string& code, std::string_view language, huxerui::Color background, SyntaxState& state) {
-      static SweetLineHighlighter highlighter;
-      return highlighter.Highlight(code, language, background, state);
-    };
-    return result;
-  }();
-  return presentation;
+  }
 }
 
-SyntaxHighlighter CompileSyntaxHighlighter(std::string grammar, std::string name) {
-  struct CompiledSyntax {
-    std::mutex mutex;
-    sweetline::HighlightEngine engine{sweetline::HighlightConfig{.show_index = true}};
-    std::shared_ptr<sweetline::TextAnalyzer> analyzer;
-  };
-  auto syntax = std::make_shared<CompiledSyntax>();
+struct CompiledSyntax {
+  sweetline::Engine engine;
+  std::shared_ptr<const sweetline::Syntax> syntax;
+};
+
+SyntaxHighlighter CompileSyntaxHighlighter(const std::string& grammar, std::string_view name) {
+  auto compiled = std::make_shared<CompiledSyntax>();
+  for (std::uint32_t i = 0; i < std::size(style_names); ++i) compiled->engine.registerStyle(style_names[i], i + 1);
   try {
-    syntax->engine.compileSyntaxFromJson(grammar);
-    syntax->analyzer = syntax->engine.createAnalyzerBySyntaxName(name);
+    compiled->syntax = compiled->engine.compileJson(grammar);
   } catch (const sweetline::SyntaxCompileError& error) {
     throw std::invalid_argument(error.what());
   }
-  if (!syntax->analyzer) throw std::invalid_argument("The syntax name does not match the grammar");
-  return [syntax = std::move(syntax)](const std::string& code, std::string_view, huxerui::Color background, SyntaxState& state) {
-    const std::scoped_lock lock(syntax->mutex);
-    return ExtractHighlights(syntax->engine, *syntax->analyzer, code, background, state);
-  };
+  if (!compiled->syntax || compiled->syntax->name() != name) {
+    throw std::invalid_argument("The syntax name does not match the grammar");
+  }
+  return compiled;
+}
+
+SyntaxHighlighter BuiltinSyntax(std::string_view language) {
+  static std::mutex mutex;
+  static std::unordered_map<std::string_view, SyntaxHighlighter> cache;
+  const auto profile = std::ranges::find_if(profiles, [&](const auto& p) { return p.language.id == language; });
+  if (profile == std::end(profiles)) return {};
+  const std::scoped_lock lock(mutex);
+  auto& compiled = cache[profile->language.id];
+  if (!compiled) compiled = CompileSyntaxHighlighter(std::string(profile->syntax), language);
+  return compiled;
+}
+
+struct SourceAnalysis::State {
+  std::string language;
+  SyntaxHighlighter grammar;
+  std::shared_ptr<SnapshotLines> lines = std::make_shared<SnapshotLines>();
+  std::unique_ptr<sweetline::Analyzer> analyzer;
+  sweetline::HighlightResult tokens;
+  std::uint64_t generation = 0;
+  std::uint64_t revision = 0;
+
+  void Update(const ce::DecorationContext& context, const std::atomic<bool>& cancelled) {
+    lines->document = context.document;
+    const bool same = analyzer && context.document_generation == generation;
+    if (same && revision == context.text_revision) return;
+    if (same && revision == context.previous_text_revision && !context.text_changes.empty()) {
+      std::vector<sweetline::LineEdit> edits;
+      edits.reserve(context.text_changes.size());
+      for (const auto& change : context.text_changes) {
+        const auto start = static_cast<std::uint32_t>(change.range.start.line);
+        edits.push_back({start, static_cast<std::uint32_t>(change.range.end.line), start + CountBreaks(change.new_text)});
+      }
+      analyzer->applyEdits(edits.data(), edits.size(), {32, 0, 2000, &cancelled});
+    } else {
+      // A cancelled request may have consumed an intervening edit batch.
+      analyzer = grammar->engine.createAnalyzer(grammar->syntax, lines,
+          {.max_line_bytes = 16384, .enable_indent_guides = false, .enable_bracket_pairs = false});
+    }
+    generation = context.document_generation;
+    revision = context.text_revision;
+  }
+
+  ce::DecorationResult Decorations() const {
+    ce::DecorationResult result;
+    auto& spans = result.syntax_spans;
+    spans.mode = ce::ApplyMode::ReplaceRange;
+    for (std::size_t i = 0; i < tokens.lines.size(); ++i) {
+      for (const auto& token : tokens.tokensOfLine(i)) {
+        if (!token.length || token.style_id <= 0 || token.style_id > static_cast<int>(std::size(style_names))) continue;
+        spans.values[tokens.start_line + i].push_back({token.start, token.length, style_base + token.style_id});
+      }
+    }
+    return result;
+  }
+};
+
+SourceAnalysis::SourceAnalysis(std::string language, SyntaxHighlighter syntax) : state_(std::make_unique<State>()) {
+  state_->language = std::move(language);
+  state_->grammar = std::move(syntax);
+}
+
+SourceAnalysis::~SourceAnalysis() = default;
+
+void SourceAnalysis::Analyze(const ce::DecorationContext& context,
+                             const std::function<bool(ce::DecorationResult)>& publish,
+                             const std::function<bool()>& cancelled, std::stop_token stop) {
+  auto& state = *state_;
+  const auto visible = context.visible_line_range;
+  if (!context.document.IsValid() || visible.isEmpty() || stop.stop_requested() || cancelled()) return;
+  if (!state.grammar) state.grammar = BuiltinSyntax(state.language);
+  if (!state.grammar) {
+    ce::DecorationResult plain;
+    plain.syntax_spans.mode = ce::ApplyMode::ReplaceAll;
+    publish(std::move(plain));
+    return;
+  }
+  std::atomic<bool> halted{false};
+  std::stop_callback on_stop(stop, [&] { halted.store(true); });
+  state.Update(context, halted);
+  if (halted || cancelled()) return;
+  const auto start = static_cast<std::uint32_t>(visible.start);
+  const auto count = static_cast<std::uint32_t>(visible.length());
+  sweetline::HighlightQueryOptions options{sweetline::ColumnUnit::UTF16_CODE_UNITS,
+                                         sweetline::HighlightMode::APPROXIMATE, {0, 0, 6000, &halted}};
+  state.analyzer->queryHighlight(start, count, state.tokens, options);
+  if (halted || cancelled() || !publish(state.Decorations()) || !state.tokens.is_approximate) return;
+
+  // As in CodeEditor Preview, limit convergence work per jump and retain the frontier.
+  for (int pass = 0; pass < 16 && !halted && !cancelled(); ++pass) {
+    const auto progress = state.analyzer->advanceHighlight(visible.end, {0, 0, 15000, &halted});
+    if (progress.status == sweetline::AdvanceStatus::CANCELLED) return;
+    if (progress.exact_frontier_line <= static_cast<std::uint32_t>(visible.end)) continue;
+    options.mode = sweetline::HighlightMode::EXACT;
+    state.analyzer->queryHighlight(start, count, state.tokens, options);
+    if (!halted && !cancelled() && !state.tokens.is_approximate) publish(state.Decorations());
+    break;
+  }
 }
 
 } // namespace folio

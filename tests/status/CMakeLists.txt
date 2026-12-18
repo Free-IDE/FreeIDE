@@ -9,6 +9,7 @@ add_executable(folly_status_bar_tests ../status_bar.cpp
     ../../src/shortcuts.cpp
     ../../src/syntax_highlight.cpp)
 huxerui_enable_codegen(folly_status_bar_tests)
+huxerui_use_library(folly_status_bar_tests TARGET HuxerUI::CodeEditor PATH "${folio_codeeditor_source_dir}")
 huxerui_add_resources(folly_status_bar_tests ROOT ../../resources NAMESPACE app)
 # Menus with submenus need the framework's chevron asset as well as application assets.
 _huxerui_append_resource_package_input(folly_status_bar_tests "${HUXERUI_BUILTIN_RESOURCE_PACKAGE}")
