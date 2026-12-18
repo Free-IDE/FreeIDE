@@ -44,9 +44,9 @@ double Luminance(Color color) {
 
 void SourceHighlighting() {
   const auto& cpp = DefaultSyntaxPresentation().highlight;
-  std::string text = "/* start\\r\\n";
-  for (int i = 0; i < 80; ++i) text += "int value = 42;\\r\\n";
-  text += "*/\\r\\n" + std::string(4096, 'x') + "\\r\\nint value = 42;";
+  std::string text = "/* start\r\n";
+  for (int i = 0; i < 80; ++i) text += "int value = 42;\r\n";
+  text += "*/\r\n" + std::string(4096, 'x') + "\r\nint value = 42;";
   const auto document = ce::Document(std::move(text)).CreateSnapshot();
   const auto result = HighlightSource(document, {80, 83}, cpp, "cpp", Color::White(), [] { return false; });
   const auto& spans = result.decorations.syntax_spans;
@@ -58,7 +58,7 @@ void SourceHighlighting() {
         "A multiline comment beginning more than 64 lines above the viewport changes the visible syntax");
   const auto sample = CompileSyntaxHighlighter(
       R"json({"name":"sample","fileSuffixes":[".demo"],"states":{"default":[{"pattern":"print","style":"keyword"}]}})json", "sample");
-  const auto small = ce::Document("\\xF0\\x9F\\x98\\x80 print").CreateSnapshot();
+  const auto small = ce::Document("\xF0\x9F\x98\x80 print").CreateSnapshot();
   const auto custom = HighlightSource(small, {0, 0}, sample, "sample", Color::White(), [] { return false; });
   const auto& token = custom.decorations.syntax_spans.values.at(0).front();
   Check(token.column == 3 && token.length == 5, "Custom syntax uses UTF-16 columns after supplementary characters");
