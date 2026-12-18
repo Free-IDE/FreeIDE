@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "../src/appearance.h"
+#include "../src/workbench_metrics.h"
 #include "../src/labels.h"
 #include "../src/settings.h"
 #include "../src/source_highlight.h"
@@ -82,6 +83,12 @@ void SourceHighlighting() {
 }
 
 void PresetContrast() {
+  auto spec = MaterialDarkThemeSpec();
+  spec.typography.body_medium = 14.0F;
+  Check(desktop::FileRow(spec) == 24 && desktop::TabStrip(spec) == 30, "Compact desktop rows at 100%");
+  spec.typography.body_medium = 21.0F;
+  Check(desktop::FileRow(spec) >= 36 && desktop::TabStrip(spec) >= desktop::FileRow(spec),
+        "Scaled tabs and file rows grow with the UI text");
   std::set<std::string_view> ids;
   std::size_t dark = 0;
   for (const auto& preset : ThemePresets()) {
@@ -138,12 +145,14 @@ void UiFontScaleFlow(const File& directory, const std::shared_ptr<PlatformResour
   UiTest ui(app, {.viewport = {900, 640}, .resource_provider = resources});
   const auto launcher = ui.Find(UiSelector::Text("Open settings"));
   const auto initial_width = launcher.One().bounds.width;
+  const auto initial_size = store->Get().editor.text_size;
+  Check(initial_size == (IsMobilePlatform() ? 16 : 14), "The initial code size fits the platform");
   launcher.Tap();
   ui.Pump(300ms);
   const auto scale = ui.FindSemantics(UiSemanticSelector::Identifier("ui-font-slider"));
   scale.PerformSemanticAction({SemanticActionKind::SetValue, 150.0});
   ui.Pump(300ms);
-  Check(store->Get().ui_font_percent == 150 && store->Get().editor.text_size == 16,
+  Check(store->Get().ui_font_percent == 150 && store->Get().editor.text_size == initial_size,
         "UI scaling changes the shared setting independently of editor text size");
   ui.Find(UiSelector::Text("Done")).Tap();
   ui.Pump(300ms);

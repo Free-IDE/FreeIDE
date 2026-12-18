@@ -1,6 +1,7 @@
 #include "command_target.h"
 #include "document_content.h"
 #include "workbench.h"
+#include "workbench_metrics.h"
 #include "source_save.h"
 
 #include <algorithm>
@@ -1819,8 +1820,7 @@ void WorkbenchActions::RemoveExternalFolder(const Entry& folder) const {
 Task<Entry> WorkbenchActions::AddFolder(FileSource directory, std::string recent_id) const {
   const auto identity = co_await LocalIdentity(directory);
   workspace->files_open = true;
-  workspace->drawer_open = true;
-  workspace->sidebar_visible = true;
+  sidebar_open = true;
   for (const auto folder : workspace->folders.Get()) {
     if ((identity && identity == folder->identity) || (!recent_id.empty() && recent_id == folder->recent_id)) {
       folder->mounted = true;
@@ -3096,7 +3096,7 @@ View EmptyWorkspace(const WorkbenchActions& actions, const ThemeSpec& theme) {
 }
 
 constexpr float file_tab_width = 176.0F;
-constexpr float file_tab_gap = 1.0F;
+constexpr float file_tab_gap = 2.0F;
 
 [[huxerui::composable]]
 View TabDragCard(std::string name, std::string parent, bool code, bool dirty) {
@@ -3131,15 +3131,15 @@ View FileTab(WorkbenchActions actions, Tab tab, bool selected, bool active_group
   const auto tooltip = saved ? LocationLabel(*saved->target) : name;
   const bool dirty = tab->Dirty();
   const auto foreground = selected || hovered.Get() ? colors.on_surface : colors.on_surface_variant;
-  const auto background = selected ? colors.surface
+  const auto background = selected ? (active_group ? colors.primary_container : colors.surface)
       : hovered.Get() ? colors.surface_container_high : colors.surface_container;
   const auto font = Font::FromFamily(theme.typography.family, theme.typography.body_small)
       .WithWeight(selected ? FontWeight::Medium : FontWeight::Regular);
   const auto label = dirty ? StringVariant::Format(l10n::unsaved_document, name) : StringVariant{name};
   const auto close_label = StringVariant::Format(l10n::close_document, name);
   auto icon_style = UseEnvironment<IconButtonStyle>();
-  icon_style.icon_size = 13.0F;
-  icon_style.minimum_interactive_size = 24.0F;
+  icon_style.icon_size = 12.0F;
+  icon_style.minimum_interactive_size = 22.0F;
   icon_style.state_layer_size = 22.0F;
   const bool dragging = actions.folio->dragging_tab.Get() == tab->id;
   const bool show_close = selected || hovered.Get();
@@ -3152,17 +3152,14 @@ View FileTab(WorkbenchActions actions, Tab tab, bool selected, bool active_group
   }
   auto select = Row {
     NamedIcon(*actions.folio, name, colors.primary, theme.brightness == ThemeBrightness::Light,
-              16.0F, saved ? IconPath(TabFolderLocation(tab, saved->target).path) : std::string{},
+              desktop::file_icon, saved ? IconPath(TabFolderLocation(tab, saved->target).path) : std::string{},
               IconLanguage(name)),
     EllipsizedLabel(name, foreground, {}, font).With(Grow()),
     parent_label.empty() ? View{} : EllipsizedLabel(std::move(parent_label), colors.on_surface_variant, {},
         Font::FromFamily(theme.typography.family, 11.0F * UiFontScale(theme)))
         .With(Frame{.width = 60.0F}),
-  }.With(Grow(), Spacing(5.0F), CrossAlign(CrossAxisAlignment::Center), Frame{.height = 32.0F});
-  return Column {
-    Row{}.With(Frame{.height = 2.0F}, Background(selected
-        ? active_group ? colors.primary : colors.outline : Color::Transparent())),
-    Row {
+  }.With(Grow(), Spacing(desktop::gap), CrossAlign(CrossAxisAlignment::Center));
+  return Row {
       std::move(select),
       Stack {
         dirty && !hovered.Get() ? Row{}.With(Frame{.width = 7.0F, .height = 7.0F}, CornerRadius(4.0F),
@@ -3170,9 +3167,10 @@ View FileTab(WorkbenchActions actions, Tab tab, bool selected, bool active_group
         show_close && (!dirty || hovered.Get()) ? ProvideEnvironment(icon_style,
             IconButton(app::images::close, close_label)
                 .OnClick([actions, tab] { actions.RequestClose(tab); }).With(Tooltip(close_label))) : View{},
-      }.With(Frame{.width = 24.0F, .height = 28.0F}, Align(HorizontalAlignment::Center, VerticalAlignment::Center)),
-    }.With(Padding(EdgeInsets::Symmetric(6.0F, 0.0F)), Spacing(3.0F), CrossAlign(CrossAxisAlignment::Center)),
-  }.With(Background(dragging ? colors.surface_container_high : background), CrossAlign(CrossAxisAlignment::Stretch),
+      }.With(Frame{.width = 22.0F, .height = 22.0F}, Align(HorizontalAlignment::Center, VerticalAlignment::Center)),
+  }.With(Frame{.height = desktop::TabStrip(theme) - desktop::gap},
+         Padding(EdgeInsets::Symmetric(desktop::inset, 0.0F)), Spacing(2.0F), CrossAlign(CrossAxisAlignment::Center),
+         Background(dragging ? colors.surface_container_high : background), CornerRadius(theme.shapes.extra_small),
          ClipChildren(), Focusable{}, indication, Tooltip(tooltip),
          Semantics{.role = SemanticRole::Tab, .label = label, .identifier = "file-tab-" + PanelId(tab->id), .selected = selected})
       .OnClick([actions, tab] { if (actions.Available()) actions.Select(tab); })
@@ -3200,12 +3198,27 @@ View ScrollableFileTabs(std::vector<View> tabs, std::string selected, std::size_
   }, selected, selected_index, count, start, end);
   return ScrollView(Row(std::move(tabs)).With(Spacing(file_tab_gap)))
       .ScrollAxis(Axis::Horizontal).Controller(scroll)
-      .With(Frame{.height = 35.0F}, Background(theme.colors.surface_container), ClipChildren(),
+      .With(Frame{.height = desktop::TabStrip(theme) - desktop::gap}, ClipChildren(),
             Semantics{.role = SemanticRole::TabList, .label = l10n::open_documents},
             TrackDropArea{std::move(drop_layout), {.kind = DropArea::Kind::EditorTabStrip, .editor = group_anchor}})
       .On<ViewEvents::ScrollInput>([scroll](const ScrollInputEvent& event) {
         return event.delta_x == 0.0F && event.delta_y != 0.0F && scroll.MaxOffset() > 0.0F && scroll.ScrollBy(event.delta_y);
       });
+}
+
+IconButtonStyle DesktopIcons(IconButtonStyle style) {
+  style.icon_size = desktop::icon;
+  style.minimum_interactive_size = desktop::button;
+  style.state_layer_size = desktop::button - 2.0F;
+  style.corner_radius = 5.0F;
+  return style;
+}
+
+[[huxerui::composable]]
+View TabTools(std::shared_ptr<EditorStatusSource> source) {
+  const auto style = DesktopIcons(UseEnvironment<IconButtonStyle>());
+  const auto tools = source->tools.Get();
+  return tools ? ProvideEnvironment(style, (*tools)()) : View{};
 }
 
 // DockTabBarContext is borrowed. Bind the tabs during the factory call, before composing the scroll view.
@@ -3238,7 +3251,7 @@ View FileTabBar(WorkbenchActions actions, const DockTabBarContext& group, MenuHa
       }
       if (parent_label.empty()) parent_label = "#" + panel;
     }
-    const float width = std::clamp(measure_name(name) + 62.0F, 104.0F, 200.0F)
+    const float width = std::clamp(measure_name(name) + 56.0F, 84.0F, 220.0F)
         + (parent_label.empty() ? 0.0F : 65.0F);
     if (panel == selected) {
       selected_index = tabs.size();
@@ -3323,7 +3336,13 @@ View FileTabBar(WorkbenchActions actions, const DockTabBarContext& group, MenuHa
           menu.ShowAt(point, std::move(entries));
         }).Key(panel));
   }
-  return ScrollableFileTabs(std::move(tabs), selected, selected_index, start, end, actions.workspace->drop_layout, group_anchor);
+  auto strip = ScrollableFileTabs(std::move(tabs), selected, selected_index, start, end,
+                                  actions.workspace->drop_layout, group_anchor);
+  return Row {
+    std::move(strip).With(Grow()),
+    anchor ? TabTools(anchor->status_source) : View{},
+  }.With(Frame{.height = desktop::TabStrip(theme)}, Padding(EdgeInsets::Symmetric(desktop::gap, 2.0F)),
+         CrossAlign(CrossAxisAlignment::Center), Background(theme.colors.surface_container));
 }
 
 [[huxerui::composable]]
@@ -3431,11 +3450,11 @@ View WorkbenchFooter(WorkbenchActions actions) {
   return WindowStatusBar(active && !active->unresolved.Get() ? active->status_source : nullptr, std::move(status));
 }
 
-View SidebarLabel(View icon, std::string label, Color color) {
+View SidebarLabel(View icon, std::string label, Color color, bool desktop) {
   return Row {
     std::move(icon),
     EllipsizedLabel(std::move(label), color).With(Grow()),
-  }.With(Spacing(7.0F), CrossAlign(CrossAxisAlignment::Center));
+  }.With(Spacing(desktop ? desktop::gap : 7.0F), CrossAlign(CrossAxisAlignment::Center));
 }
 
 enum class SidebarSection { External, Recent, EmptyWorkspace, NoRecent };
@@ -3607,8 +3626,8 @@ View FolderTreeRow(WorkbenchActions actions, Entry entry, bool desktop, float ro
   }
   const auto parent = entry->parent.lock();
   auto icon = NamedIcon(*actions.folio, entry->name, colors.on_surface, theme.brightness == ThemeBrightness::Light,
-                        control_icon_size, IconPath(FolderLocation(parent, entry->name).path), {}, true, expanded, !parent);
-  auto content = SidebarLabel(std::move(icon), std::move(label), colors.on_surface);
+                        desktop ? desktop::file_icon : control_icon_size, IconPath(FolderLocation(parent, entry->name).path), {}, true, expanded, !parent);
+  auto content = SidebarLabel(std::move(icon), std::move(label), colors.on_surface, desktop);
   if (desktop) {
     content = std::move(content).With(Tooltip(entry->error->empty() ? entry->name : entry->error.Get()));
   }
@@ -3628,8 +3647,8 @@ View RecentTreeRow(WorkbenchActions actions, Recent item, bool desktop, float ro
   const auto& colors = theme.colors;
   const auto name = item->record.name;
   auto label = SidebarLabel(NamedIcon(*actions.folio, name, colors.on_surface_variant,
-                                     theme.brightness == ThemeBrightness::Light, control_icon_size, {}, {},
-                                     item->record.kind != RecentKind::File), name, colors.on_surface_variant);
+                                     theme.brightness == ThemeBrightness::Light, desktop ? desktop::file_icon : control_icon_size, {}, {},
+                                     item->record.kind != RecentKind::File), name, colors.on_surface_variant, desktop);
   if (desktop) {
     label = std::move(label).With(Tooltip(item->record.location.path.empty() ? name : item->record.location.path));
   }
@@ -3656,8 +3675,8 @@ View ExternalFileTreeRow(WorkbenchActions actions, Entry entry, bool desktop, fl
   const auto parent = entry->parent.lock();
   const auto relative = FolderLocation(parent, entry->name);
   auto label = SidebarLabel(NamedIcon(*actions.folio, entry->name, tint, theme.brightness == ThemeBrightness::Light,
-                                     control_icon_size, IconPath(relative.path), IconLanguage(entry->name)),
-                            entry->name, tint).With(Tooltip(LocationLabel(*entry->file)));
+                                     desktop ? desktop::file_icon : control_icon_size, IconPath(relative.path), IconLanguage(entry->name)),
+                            entry->name, tint, desktop).With(Tooltip(LocationLabel(*entry->file)));
   auto row = SidebarActionRow(std::move(label), entry->name, desktop, row_height, actions.Available(), [open, actions, entry] {
     std::vector<MenuEntry> entries{MenuItem(l10n::open_file, open)};
 #ifdef FREEIDE_HAS_PLUGINKIT
@@ -3777,7 +3796,7 @@ View FilesSidebar(WorkbenchActions actions, bool desktop, float row_height) {
       .shaping = {.locale = std::string(UseEnvironment<Locale>().LanguageTag())}, .wrap = TextWrap::NoWrap};
   const auto resources = UseService<Resources>();
   const float tree_gutter = 2.0F * tree_style.item_padding + std::max(24.0F, tree_style.indicator_size + 8.0F);
-  const float row_controls = control_icon_size + 7.0F + 8.0F;
+  const float row_controls = (desktop ? desktop::file_icon + desktop::gap : control_icon_size + 7.0F) + 8.0F;
   float content_width = 0.0F;
   const auto measure_rows = [&](auto&& self, const std::vector<SidebarItem>& items, std::size_t depth) -> void {
     for (const auto& item : items) {
@@ -3869,16 +3888,19 @@ View FilesSidebar(WorkbenchActions actions, bool desktop, float row_height) {
 View Sidebar(WorkbenchActions actions, bool desktop) {
   const auto& theme = UseTheme();
   const auto& colors = theme.colors;
-  const float row_height = (desktop ? 26.0F : 44.0F) * std::max(1.0F, UiFontScale(theme));
+  const float row_height = desktop ? desktop::FileRow(theme) : 44.0F * std::max(1.0F, UiFontScale(theme));
+  auto icons = UseEnvironment<IconButtonStyle>();
+  if (desktop) icons = DesktopIcons(icons);
   return Column {
-    Row {
+    ProvideEnvironment(icons, Row {
       Text(l10n::files, TextRole::Label).With(Grow()),
       IconButton(app::images::panel_left, l10n::hide_sidebar)
           .OnClick([actions] { actions.Execute(FolioCommand::ToggleSidebar); })
           .With(Frame{.min_width = row_height, .min_height = row_height}, Tooltip(l10n::hide_sidebar),
                 Enabled(actions.CanExecute(FolioCommand::ToggleSidebar)),
                 Semantics{.identifier = "hide-sidebar", .expanded = true}),
-    }.With(Padding(EdgeInsets::Symmetric(8.0F, 2.0F)), Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)),
+    }.With(Frame{.min_height = desktop ? desktop::TabStrip(theme) - 1.0F : row_height},
+          Padding(EdgeInsets::Symmetric(8.0F, desktop ? 0.0F : 2.0F)), Spacing(desktop::gap), CrossAlign(CrossAxisAlignment::Center))),
     Divider(),
     FilesSidebar(actions, desktop, row_height),
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(colors.surface_container_low));
@@ -3915,8 +3937,9 @@ freeide::plugins::ProjectContext ActiveProject(const Workspace& workspace) {
 View WorkbenchRailButton(const ImageResource& icon, StringVariant label, std::string id,
                          bool selected, std::function<void()> activate) {
   const auto& theme = UseTheme();
+  const float size = UseApplication().SupportsMultipleWindows() ? desktop::rail_button : 36.0F;
   return IconButton(icon, label).OnClick(std::move(activate))
-      .With(Frame{.width = 36.0F, .height = 36.0F}, CornerRadius(theme.shapes.small), Tooltip(label),
+      .With(Frame{.width = size, .height = size}, CornerRadius(theme.shapes.small), Tooltip(label),
             Background(selected ? theme.colors.primary_container : Color::Transparent()),
             Semantics{.identifier = std::move(id), .selected = selected, .expanded = selected});
 }
@@ -4025,7 +4048,7 @@ View SidePanelRail(WorkbenchActions actions, std::vector<SidePanelInfo> panels, 
         }).Key(panel.id));
   }
   return ScrollView(Column{std::move(buttons)}.With(Padding(2.0F), Spacing(4.0F)))
-      .With(Frame{.width = 40.0F, .max_height = bottom ? std::optional(156.0F) : std::nullopt},
+      .With(Frame{.width = UseApplication().SupportsMultipleWindows() ? desktop::rail : 40.0F, .max_height = bottom ? std::optional(156.0F) : std::nullopt},
             Background(theme.colors.surface_container), ScrollBar(),
             Semantics{.identifier = bottom ? "side-panel-rail-bottom" : left ? "side-panel-rail-left" : "side-panel-rail-right"});
 }
@@ -4136,7 +4159,7 @@ View WorkbenchPanes(WorkbenchActions actions, bool desktop, ViewportClass viewpo
       [actions] { actions.Execute(FolioCommand::Settings); })
       .With(Enabled(actions.CanExecute(FolioCommand::Settings)));
   auto rail = LeftWorkbenchRail(std::move(left_rail), std::move(bottom_rail), std::move(settings))
-      .With(Frame{.width = 40.0F}, Background(theme.colors.surface_container));
+      .With(Frame{.width = desktop ? desktop::rail : 40.0F}, Background(theme.colors.surface_container));
   // Keep this split present even while a selected contribution is temporarily unavailable.
   auto center = EditorWithBottomPanel(DocumentArea(actions), true, std::move(bottom_content), sizes.bottom_panel,
       [actions, workspace](float height) {
@@ -4239,7 +4262,7 @@ View WorkbenchBar(WorkbenchActions actions, bool desktop) {
   const auto viewport = UseViewportClass();
   const bool narrow_desktop = desktop && viewport == ViewportClass::Compact;
   const bool compact_mobile = !desktop && viewport == ViewportClass::Compact;
-  const float control_size = desktop ? 32.0F : 44.0F;
+  const float control_size = desktop ? desktop::button : 44.0F;
   const auto icon_frame = Frame{.min_width = control_size, .min_height = control_size};
   const auto& colors = theme.colors;
   View title;
@@ -4353,17 +4376,18 @@ View WorkbenchBar(WorkbenchActions actions, bool desktop) {
         .Key("file-menu"),
   };
   auto bar = desktop ? View(WindowTitleBar(std::move(controls))) : View(Row(std::move(controls)));
-  bar = std::move(bar).With(Frame{.min_height = desktop ? 44.0F : 54.0F},
-      Padding(EdgeInsets::Symmetric(8.0F, 2.0F)), Spacing(3.0F), CrossAlign(CrossAxisAlignment::Center));
-  if (!desktop) {
-    auto icons = UseEnvironment<IconButtonStyle>();
+  bar = std::move(bar).With(Frame{.min_height = desktop ? desktop::title_bar : 54.0F},
+      Padding(EdgeInsets::Symmetric(8.0F, desktop ? 0.0F : 2.0F)), Spacing(3.0F), CrossAlign(CrossAxisAlignment::Center));
+  auto icons = UseEnvironment<IconButtonStyle>();
+  if (desktop) {
+    icons = DesktopIcons(icons);
+  } else {
     icons.minimum_interactive_size = control_size;
     icons.state_layer_size = 36.0F;
     icons.corner_radius = 18.0F;
-    bar = ProvideEnvironment(icons, bar);
   }
   return Column {
-    bar,
+    ProvideEnvironment(icons, bar),
     Divider(),
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(colors.surface_container));
 }
@@ -4507,8 +4531,12 @@ View Workbench(State<WorkbenchKeyHandler> dispatch) {
   const auto& theme = UseTheme();
   const auto settings = UseService<SettingsStore>();
   const bool desktop = application.SupportsMultipleWindows();
-  const bool modal_sidebar = !desktop && UseViewportClass() == ViewportClass::Compact;
-  const auto sidebar_open = modal_sidebar ? workspace->drawer_open : workspace->sidebar_visible;
+  const auto viewport = UseViewportClass();
+  const bool compact = viewport == ViewportClass::Compact;
+  const bool modal_sidebar = !desktop && compact;
+  // A narrow desktop window may temporarily show the tree without changing
+  // the saved split visibility for a full-size window.
+  const auto sidebar_open = compact ? workspace->drawer_open : workspace->sidebar_visible;
   const WorkbenchActions actions{
       folio, workspace, application, window, UseService<FilePicker>(), UseService<Resources>(),
       UseTaskScope(), application_tasks, UseDialog(), UseViewHandle(),
@@ -4638,11 +4666,10 @@ View Workbench(State<WorkbenchKeyHandler> dispatch) {
     }
     return true;
   };
-  Lifecycle([dispatch, on_key] { dispatch = on_key; }, theme, modal_sidebar);
+  Lifecycle([dispatch, on_key] { dispatch = on_key; }, theme, modal_sidebar, compact);
 
   const auto file_icon = UseVectorImage(app::images::file_text);
   const auto folder_icon = UseVectorImage(app::images::folder);
-  const auto viewport = UseViewportClass();
   auto footer = WorkbenchFooter(actions);
   if (desktop) {
     return Column {

@@ -21,8 +21,10 @@ struct FindPanelState {
   bool operator==(const FindPanelState&) const = default;
 };
 
-// Each tab supplies live values to the single footer in its owning window.
+// Each tab supplies its own actions and status to the surrounding workbench.
 struct EditorStatusSource {
+  using Tools = std::function<huxerui::View()>;
+  huxerui::State<std::shared_ptr<Tools>> tools{std::shared_ptr<Tools>{}};
   using Read = std::function<std::vector<StatusBarEntry>()>;
   huxerui::State<std::shared_ptr<Read>> reader{std::shared_ptr<Read>{}};
 };

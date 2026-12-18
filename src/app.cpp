@@ -9,6 +9,7 @@
 #include "editor_plugins.h"
 #include "status_bar.h"
 #include "workbench.h"
+#include "workbench_metrics.h"
 
 using namespace huxerui;
 using folio::FindField;
@@ -340,6 +341,15 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
   (void)plugin_key_revision.Get();
 #endif
   editor_options.theme = ce::EditorTheme::FromThemeSpec(theme);
+  const bool desktop = UseApplication().SupportsMultipleWindows();
+  if (desktop) {
+    editor_options.settings.line_spacing_mult = desktop::editor_line_spacing;
+    editor_options.settings.line_number_margin = desktop::inset;
+    editor_options.settings.content_start_padding = desktop::inset;
+    editor_options.settings.show_split_line = false;
+    editor_options.theme->gutter_background = theme.colors.surface;
+    editor_options.theme->current_line_number_color = theme.colors.primary;
+  }
   const auto language = UseState(std::shared_ptr<const ce::LanguageConfiguration>{});
   const auto highlighter = UseState(std::shared_ptr<SourceHighlighter>{});
   ConfigureSyntaxColors(*editor_options.theme);
@@ -353,12 +363,6 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
   }, editor, id, syntax);
   editor_options.language_configuration = language.Get();
   if (const auto& provider = highlighter.Get()) editor_options.decoration_providers.push_back(provider);
-  const float tool_size = UseApplication().SupportsMultipleWindows() ? 30.0F : 44.0F;
-  const auto tool = [&](const ImageResource& icon, StringVariant label, bool enabled, auto execute) {
-    return IconButton(icon, label).OnClick(std::move(execute)).With(
-        Enabled(options.available && !options.read_only && enabled), Tooltip(label),
-        Frame{.width = tool_size, .height = tool_size});
-  };
   const auto source = options.status_source;
   Lifecycle([=] {
     auto read = std::make_shared<EditorStatusSource::Read>([=] {
@@ -386,20 +390,41 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
       if (source && source->reader.Get() == read) source->reader = nullptr;
     };
   }, source, id);
-  return Column {
-    Row {
-      tool(app::images::undo, l10n::undo, editor.CanUndo(), [editor] { editor.Undo(); }),
-      tool(app::images::redo, l10n::redo, editor.CanRedo(), [editor] { editor.Redo(); }),
-      baseline ? tool(app::images::compare, comparing ? l10n::hide_changes : l10n::show_changes,
-                      ready.Get(), [compare] { compare = !compare.Get(); }) : View{},
+  const bool can_undo = editor.CanUndo();
+  const bool can_redo = editor.CanRedo();
+  const bool editable = options.available && !options.read_only;
+  const bool saved = static_cast<bool>(baseline);
+  const auto tools = [editor, compare, has_changes, ready, comparing, can_undo, can_redo, editable, saved, desktop] {
+    const float size = desktop ? desktop::button : 44.0F;
+    const auto tool = [&](const ImageResource& icon, StringVariant label, bool enabled, auto execute) {
+      return IconButton(icon, label).OnClick(std::move(execute)).With(
+          Enabled(editable && enabled), Tooltip(label), Frame{.width = size, .height = size});
+    };
+    return Row {
+      tool(app::images::undo, l10n::undo, can_undo, [editor] { editor.Undo(); }),
+      tool(app::images::redo, l10n::redo, can_redo, [editor] { editor.Redo(); }),
+      saved ? tool(app::images::compare, comparing ? l10n::hide_changes : l10n::show_changes,
+                   ready.Get(), [compare] { compare = !compare.Get(); }) : View{},
       comparing ? tool(app::images::chevron_up, l10n::previous_change, has_changes.Get(),
                        [editor] { editor.GoToPreviousDiffHunk(); }) : View{},
       comparing ? tool(app::images::chevron_down, l10n::next_change, has_changes.Get(),
                        [editor] { editor.GoToNextDiffHunk(); }) : View{},
-      Spacer().With(Grow()),
-    }.With(Padding(EdgeInsets::Symmetric(4.0F, 2.0F)), Spacing(2.0F),
-           Background(theme.colors.surface), CrossAlign(CrossAxisAlignment::Center)),
-    Divider(),
+    }.With(CrossAlign(CrossAxisAlignment::Center));
+  };
+  // Leave room for the tabs in compact windows and keep touch controls on mobile.
+  const auto viewport = UseViewportClass();
+  const bool in_tabs = desktop && source && viewport != ViewportClass::Compact;
+  Lifecycle([source, in_tabs, tools] {
+    auto current = in_tabs ? std::make_shared<EditorStatusSource::Tools>(tools) : nullptr;
+    if (current) source->tools = current;
+    return [source, current] {
+      if (current && source->tools.Get() == current) source->tools = nullptr;
+    };
+  }, source, in_tabs, editor, comparing, can_undo, can_redo, editable, saved);
+  return Column {
+    in_tabs ? View{} : Row{tools(), Spacer().With(Grow())}.With(
+        Padding(EdgeInsets::Symmetric(4.0F, 2.0F)), Background(theme.colors.surface)),
+    in_tabs ? View{} : Divider(),
     find_bar,
     ce::CodeEditor(editor, std::move(editor_options))
         .On<ce::EditorEvents::DiffUpdated>([has_changes](const ce::DiffUpdatedEvent& event) {

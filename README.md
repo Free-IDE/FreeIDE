@@ -6,6 +6,8 @@ The [distribution and ecosystem plan](docs/ecosystem-plan.md), [signing proposal
 
 ## Code editor settings
 
+On the desktop, new profiles start with 14 px code text. Existing profiles keep their saved text size. At 100% UI scale, file rows are 24 px high and the tab strip is 30 px high. Undo, redo and comparison controls sit beside the tabs. In compact windows they move below the tabs and the file tree starts collapsed. Desktop dimensions are defined in [workbench_metrics.h](src/workbench_metrics.h).
+
 The code editor defaults to the bundled Maple Mono font from the Lib-CodeEditor preview. In **Settings → Editor**, select **Maple Mono (built in)** or **Use system monospace**, or enter the name of an installed font family and select **Apply**. The code editor and font preview use the same setting. Maple Mono is distributed under the [SIL Open Font License 1.1](resources/raw/fonts/MapleMono-LICENSE.txt).
 
 In **Settings → Syntax rules**, choose **Load template**, edit the SweetLine JSON, and select **Install rule**. You can also choose **Import JSON…** to install a standalone grammar from disk. Set `name`, `fileSuffixes`, and `states.default`. For example, the template includes the `.demo` extension and highlights `let`, `print`, and `#` comments. Rules with the same name replace the installed version. The most recently installed rule for an extension takes precedence. Installed rules and the font preference persist across launches.
