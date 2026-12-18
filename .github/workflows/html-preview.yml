@@ -50,7 +50,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang-19 cmake ninja-build pkg-config libgtk-4-dev libepoxy-dev libsoup-3.0-dev libpango1.0-dev libfontconfig-dev libssl-dev zlib1g-dev libxml2-dev
+          sudo apt-get install -y --no-install-recommends clang-19 cmake ninja-build pkg-config libgtk-4-dev libepoxy-dev libsoup-3.0-dev libpango1.0-dev libfontconfig-dev libssl-dev zlib1g-dev libxml2-dev libwebkitgtk-6.0-dev
           printf '%s\n' 'CC=clang-19' 'CXX=clang++-19' >> "$GITHUB_ENV"
 
       - name: Select the SDK toolchain on macOS
