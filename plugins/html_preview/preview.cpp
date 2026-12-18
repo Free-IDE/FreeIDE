@@ -66,7 +66,7 @@ View Document(EditorPreview snapshot) {
     Row{
       Text(data->title.empty() ? snapshot.filename : data->title, TextRole::Label)
           .LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow()),
-      Text(browser ? "WebKit" : (zh ? "简化预览" : "Basic preview"), TextRole::Label)
+      Text(browser ? "WebView" : (zh ? "简化预览" : "Basic preview"), TextRole::Label)
           .With(Foreground(colors.on_surface_variant)),
       Button(zh ? "刷新" : "Refresh").OnClick([refresh] { ++refresh; }).Key("html-refresh"),
     }.With(Spacing(8.0F), Padding(EdgeInsets::Symmetric(8.0F, 2.0F)), CrossAlign(CrossAxisAlignment::Center)),

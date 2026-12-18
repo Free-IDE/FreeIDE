@@ -41,12 +41,16 @@ View Browser(Page page) {
 }
 
 bool BrowserAvailable() {
+#if defined(__linux__)
   // In restricted Linux containers bubblewrap may abort the entire host
   // before WebKit can emit LoadFailed. Never change the sandbox setting here.
   const auto* override = std::getenv("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS");
   if (override && std::string_view(override) == "1") return true;
   return std::ifstream("/proc/sys/kernel/overflowuid").good() &&
          std::ifstream("/proc/sys/kernel/overflowgid").good();
+#else
+  return true;
+#endif
 }
 } // namespace
 

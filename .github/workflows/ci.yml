@@ -61,7 +61,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             clang-19 cmake pkg-config ninja-build libgtk-4-dev libepoxy-dev libsoup-3.0-dev \
-            libpango1.0-dev libfontconfig-dev libssl-dev xvfb
+            libpango1.0-dev libfontconfig-dev libssl-dev libwebkitgtk-6.0-dev xvfb
 
       - uses: mcpp-community/setup-mcpp@v1.0.1
         with:
@@ -79,7 +79,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DHUXERUI_HOME="$HUXERUI_HOME" \
             -DFREEIDE_BUILD_TESTS=ON \
-            -DFREEIDE_ENABLE_DESKTOP_PLUGINS=ON
+            -DFREEIDE_ENABLE_DESKTOP_PLUGINS=ON -DFREEIDE_ENABLE_WEBVIEW=ON
           cmake --build build-tests --parallel
 
       - name: Run CTest suite
@@ -89,10 +89,3 @@ jobs:
     name: Build and package desktop platforms
     needs: workflows
     uses: ./.github/workflows/desktop.yml
-
-  mobile:
-    name: Build and package mobile platforms
-    needs: workflows
-    uses: ./.github/workflows/mobile.yml
-    with:
-      release: false

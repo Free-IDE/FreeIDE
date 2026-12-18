@@ -62,21 +62,9 @@ jobs:
     needs: validate
     uses: ./.github/workflows/desktop.yml
 
-  mobile:
-    name: Build mobile release packages
-    needs: validate
-    uses: ./.github/workflows/mobile.yml
-    with:
-      release: true
-    secrets:
-      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-
   publish:
     name: Publish verified packages
-    needs: [validate, desktop, mobile]
+    needs: [validate, desktop]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -113,10 +101,7 @@ jobs:
               f'FreeIDE-{version}-linux-x86_64.rpm',
               f'FreeIDE-{version}-macos-arm64.dmg',
               f'FreeIDE-{version}-macos-arm64.tar.xz',
-              f'FreeIDE-{version}-android-arm64.apk',
-              f'FreeIDE-{version}-ios-arm64-unsigned.ipa',
               f'FreeIDE-plugin-sdk-{version}-windows-x86_64.zip',
-              f'FreeIDE-plugin-sdk-{version}-android-arm64.zip',
           }
           directory = Path('dist')
           actual = {path.name for path in directory.iterdir()}

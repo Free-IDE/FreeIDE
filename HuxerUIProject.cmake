@@ -33,7 +33,7 @@ endif ()
 set(freeide_sdk_components)
 set(freeide_build_shared_sdk OFF)
 set(freeide_build_static_sdk ON)
-if ((WIN32 OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND FREEIDE_ENABLE_DESKTOP_PLUGINS))
+if ((WIN32 OR ((CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_SYSTEM_NAME STREQUAL "Darwin") AND FREEIDE_ENABLE_DESKTOP_PLUGINS))
         AND NOT HUXERUI_LIBRARY_GRAPH_ONLY)
     # HuxerUI's app and library helpers prefer the static target when both exist.
     # Select only shared so the app and plugins use the same HuxerUI instance.

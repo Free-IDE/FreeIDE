@@ -1,6 +1,7 @@
 #include "page.h"
 
-#include <glib.h>
+#include <libxml/uri.h>
+#include <cstdint>
 #include <libxml/HTMLparser.h>
 #include <libxml/HTMLtree.h>
 
@@ -25,6 +26,25 @@ std::string Attribute(xmlNode* node, const char* name) {
   return Take(xmlGetProp(node, BAD_CAST name));
 }
 
+std::string Base64(std::string_view data) {
+  constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string result;
+  result.reserve((data.size() + 2) / 3 * 4);
+  unsigned bits = 0;
+  unsigned count = 0;
+  for (unsigned char byte : data) {
+    bits = (bits << 8) | byte;
+    count += 8;
+    while (count >= 6) {
+      count -= 6;
+      result += alphabet[(bits >> count) & 63];
+    }
+  }
+  if (count) result += alphabet[(bits << (6 - count)) & 63];
+  while (result.size() % 4) result += '=';
+  return result;
+}
+
 struct Resources {
   std::string directory;
   unsigned count = 0;
@@ -33,12 +53,13 @@ struct Resources {
   std::string Read(std::string path, bool css, std::string& mime) {
     if (directory.empty() || path.empty() || path.size() > 4096 || count >= 40) return {};
     path = path.substr(0, path.find_first_of("?#"));
-    std::unique_ptr<char, decltype(&g_free)> decoded(g_uri_unescape_string(path.c_str(), nullptr), g_free);
+    if (path.find("%00") != path.npos || path.find('\0') != path.npos) return {};
+    std::unique_ptr<char, xmlFreeFunc> decoded(xmlURIUnescapeString(path.c_str(), 0, nullptr), xmlFree);
     if (!decoded || strpbrk(decoded.get(), ":\\")) return {};
-    const fs::path name(decoded.get());
+    const auto name = fs::u8path(decoded.get());
     if (name.is_absolute()) return {};
     auto ext = name.extension().string();
-    for (char& c : ext) c = g_ascii_tolower(c);
+    for (char& c : ext) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
     if (css && ext == ".css") mime = "text/css";
     else if (!css && (ext == ".jpg" || ext == ".jpeg")) mime = "image/jpeg";
     else if (!css && (ext == ".png" || ext == ".webp" || ext == ".gif")) mime = "image/" + ext.substr(1);
@@ -46,7 +67,7 @@ struct Resources {
 
     ++count;
     std::error_code error;
-    const auto root = fs::canonical(directory, error);
+    const auto root = fs::canonical(fs::u8path(directory), error);
     if (error) return {};
     const auto file = fs::canonical(root / name, error);
     if (error) return {};
@@ -84,7 +105,7 @@ struct Builder {
       }
       if (node->type == XML_ELEMENT_NODE) {
         const std::string_view tag(reinterpret_cast<const char*>(node->name));
-        const bool sheet = tag == "link" && g_ascii_strcasecmp(Attribute(node, "rel").c_str(), "stylesheet") == 0;
+        const bool sheet = tag == "link" && xmlStrcasecmp(BAD_CAST Attribute(node, "rel").c_str(), BAD_CAST "stylesheet") == 0;
         if (tag == "title") page.title = Take(xmlNodeGetContent(node));
         if (tag == "script" || tag == "base" || tag == "meta" || tag == "iframe" || tag == "object" ||
             tag == "embed" || (tag == "link" && !sheet)) {
@@ -98,9 +119,7 @@ struct Builder {
           if (browser) {
             xmlUnsetProp(node, BAD_CAST "srcset");
             if (!data.empty()) {
-              auto* encoded = g_base64_encode(reinterpret_cast<const guchar*>(data.data()), data.size());
-              const auto uri = "data:" + mime + ";base64," + encoded;
-              g_free(encoded);
+              const auto uri = "data:" + mime + ";base64," + Base64(data);
               xmlSetProp(node, BAD_CAST key, BAD_CAST uri.c_str());
             } else if (!src.starts_with("data:")) xmlUnsetProp(node, BAD_CAST key);
           } else if (!sheet) {
