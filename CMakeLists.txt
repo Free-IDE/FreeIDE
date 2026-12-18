@@ -281,7 +281,7 @@ if(NOT HUXERUI_LIBRARY_GRAPH_ONLY)
             SOURCE_SUBDIR _freeide_source_only)
         FetchContent_MakeAvailable(freeide_webview)
         huxerui_use_library(${PROJECT_NAME} TARGET HuxerUI::WebView PATH "${freeide_webview_SOURCE_DIR}")
-        target_sources(${PROJECT_NAME} PRIVATE platform/desktop/browser_preview.cpp)
+        target_sources(${PROJECT_NAME} PRIVATE desktop/browser_preview.cpp)
         set(FREEIDE_HAS_WEBVIEW ON)
     endif ()
     file(CONFIGURE OUTPUT "${folio_syntax_include}/freeide_browser_config.h"
