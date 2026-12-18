@@ -3,6 +3,7 @@
 #include <huxerui/huxerui.h>
 
 #include "settings.h"
+#include "workbench_metrics.h"
 #include "app_resources.h"
 
 using namespace huxerui;
@@ -23,7 +24,7 @@ struct ShortcutDraft {
 View KeyLabel(StringVariant label, const ThemeSpec& theme) {
   return Text(std::move(label), TextRole::Label)
       .Style(TextStyle{Font::Monospace(12.0F * UiFontScale(theme)), theme.colors.on_surface})
-      .With(Padding(EdgeInsets::Symmetric(7.0F, 4.0F)), Background(theme.colors.surface_container_high),
+      .With(Padding(EdgeInsets::Symmetric(6.0F, 2.0F)), Background(theme.colors.surface_container_high),
             CornerRadius(theme.shapes.extra_small));
 }
 
@@ -166,7 +167,7 @@ View ShortcutRows(const ThemeSpec& theme, const DialogHandle& dialog, const Shor
       Text(label, TextRole::Label).With(Grow()),
       KeyLabel(keys, theme),
     }.OnClick([dialog, command = &command] { dialog.Show(EditShortcutDialog, command); })
-      .With(Frame{.min_height = 44.0F}, Padding(EdgeInsets::Symmetric(8.0F, 3.0F)), Spacing(8.0F),
+      .With(Frame{.min_height = desktop::TabStrip(theme)}, Padding(EdgeInsets::Symmetric(8.0F, 3.0F)), Spacing(8.0F),
             CrossAlign(CrossAxisAlignment::Center), Focusable{}, CornerRadius(theme.shapes.small),
             PointerCursor(PointerCursorKind::Hand), theme.interactions.indication,
             Semantics{.role = SemanticRole::Button, .label = label + ", " + keys,
@@ -184,7 +185,7 @@ View KeyboardSettings() {
   const auto& overrides = UseService<SettingsStore>()->Get().shortcuts;
   const auto fixed_key = [&](StringVariant label, const char* keys) {
     return Row {Text(label, TextRole::Label).With(Grow()), KeyLabel(keys, theme)}
-        .With(Frame{.min_height = 35.0F}, Padding(EdgeInsets::Symmetric(8.0F, 3.0F)),
+        .With(Frame{.min_height = desktop::TabStrip(theme)}, Padding(EdgeInsets::Symmetric(8.0F, 3.0F)),
               Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center));
   };
   return Column {

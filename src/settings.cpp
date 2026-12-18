@@ -12,6 +12,7 @@
 #include <huxerui/huxerui.h>
 
 #include "shortcut_settings.h"
+#include "workbench_metrics.h"
 #include "navigation_dialog.h"
 #include "app_resources.h"
 
@@ -277,7 +278,7 @@ View Choice(View content, const ThemeSpec& theme, StringVariant label, std::stri
   const auto& colors = theme.colors;
   return std::move(content).OnClick(std::move(select)).Key(id).With(
       Background(selected ? colors.primary_container : colors.surface_container),
-      Border{selected ? colors.primary : colors.outline, 1.0F}, CornerRadius(theme.shapes.medium),
+      Border{selected ? colors.primary : colors.outline, 1.0F}, CornerRadius(theme.shapes.extra_small),
       Focusable{}, PointerCursor(PointerCursorKind::Hand), theme.interactions.indication,
       Semantics{.role = SemanticRole::RadioButton, .label = std::move(label), .identifier = std::move(id),
                 .checked = selected ? SemanticCheckedState::Checked : SemanticCheckedState::Unchecked,
@@ -324,7 +325,7 @@ View ThemePreview(const ThemePreset& preset) {
   return Column {
     toolbar,
     Row {sidebar, canvas}.With(Grow(), CrossAlign(CrossAxisAlignment::Stretch)),
-  }.With(Frame{.height = 67.0F}, CrossAlign(CrossAxisAlignment::Stretch), ClipChildren(),
+  }.With(Frame{.height = 63.0F}, CrossAlign(CrossAxisAlignment::Stretch), ClipChildren(),
          Border{colors.outline, 1.0F}, CornerRadius(5.0F));
 }
 
@@ -355,7 +356,7 @@ View ThemeGroup(ThemeBrightness brightness, bool compact, const ThemeSpec& theme
         SettingsLabel(std::string(preset.name), theme).With(Grow()),
         ChoiceMark(theme, selected),
       }.With(Spacing(3.0F), CrossAlign(CrossAxisAlignment::Center)),
-    }.With(Padding(7.0F), Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch));
+    }.With(Padding(5.0F), Spacing(4.0F), CrossAlign(CrossAxisAlignment::Stretch));
     cards.Add(Choice(std::move(content), theme, std::string(preset.name), "theme-" + std::string(preset.id),
                      selected, [select, id = preset.id] { select(id); }).With(Grow()));
     if (++count % columns == 0) {
@@ -380,7 +381,8 @@ View OptionRow(const ThemeSpec& theme, const std::array<int, 3>& values, const s
     const bool selected = value == active;
     auto content = Row {
       SettingsLabel(labels[i], theme),
-    }.With(Frame{.min_height = 44.0F}, MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center));
+    }.With(Frame{.min_height = IsMobilePlatform() ? 44.0F : desktop::TabStrip(theme)},
+           MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center));
     auto label = std::string(group) + ", " + labels[i];
     options.Add(Choice(std::move(content), theme, std::move(label), id + std::to_string(i),
                        selected, [select, value] { select(value); }).With(Grow()));
@@ -401,7 +403,7 @@ View AppearancePage(const ThemeSpec& theme, bool compact, const std::string& act
       SettingsLabel(l10n::follow_system, theme).With(Grow()),
       Text(std::string(system_preset.name), TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
       ChoiceMark(theme, follows_system),
-    }.With(Frame{.min_height = 46.0F}, Padding(EdgeInsets::Symmetric(11.0F, 5.0F)), Spacing(8.0F),
+    }.With(Frame{.min_height = IsMobilePlatform() ? 44.0F : 34.0F}, Padding(EdgeInsets::Symmetric(11.0F, 5.0F)), Spacing(8.0F),
            CrossAlign(CrossAxisAlignment::Center)),
         theme, l10n::follow_system, "theme-system", follows_system, [select_theme] { select_theme(system_theme); }),
     ThemeGroup(ThemeBrightness::Light, compact, theme, active, select_theme),
@@ -424,7 +426,6 @@ View CodeSettings(const ThemeSpec& theme, const EditorSettings& editor, std::sha
   const auto valid_font = [](const std::string& name) {
     return name.size() <= 128 && std::ranges::none_of(name, [](unsigned char c) { return c < 32; });
   };
-  const auto preview_family = CodeFontFamily(editor);
   return Column {
     SectionLabel(l10n::code_font, theme),
     pref::TextInput("editor-font-family", l10n::code_font_family, l10n::code_font_bundled, font),
@@ -437,9 +438,6 @@ View CodeSettings(const ThemeSpec& theme, const EditorSettings& editor, std::sha
       Button(l10n::code_font_reset).OnClick([save_font] { save_font({}, true); })
           .With(Enabled(!editor.use_system_code_font)),
     }.With(Spacing(6.0F)),
-    Text("if (i != 0) return i >= 1;  0O 1l").Style(TextStyle{
-        Font::FromFamily(preview_family, static_cast<float>(editor.text_size)), theme.colors.on_surface}),
-
   }.With(Spacing(9.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
 
@@ -480,7 +478,6 @@ View SyntaxPage(const ThemeSpec& theme, std::shared_ptr<SettingsStore> store) {
     }.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Center)).Key(rule->name));
   }
   return Column {
-    SectionLabel(l10n::syntax_rules, theme),
     Text(l10n::syntax_rules_hint, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
     Column {std::move(rules)}.With(Spacing(6.0F), CrossAlign(CrossAxisAlignment::Stretch)),
     TextField(grammar).Label(l10n::syntax_json).Variant(TextFieldVariant::Outlined)
@@ -534,11 +531,13 @@ View EditorPage(const ThemeSpec& theme, const EditorSettings& editor,
     CodeSettings(theme, editor, store),
     Column {
       SectionLabel(l10n::text_preview, theme),
+      Text("if (i != 0) return i >= 1;  0O 1l").Style(TextStyle{
+          Font::FromFamily(CodeFontFamily(editor), static_cast<float>(editor.text_size)), theme.colors.on_surface}),
       Text(l10n::preview_text).Style(TextStyle{
           Font::FromFamily(theme.typography.family, static_cast<float>(editor.text_size)), theme.colors.on_surface}),
-    }.With(Padding(14.0F), Spacing(8.0F), CrossAlign(CrossAxisAlignment::Stretch),
-           Background(theme.colors.surface_container), Border{theme.colors.outline, 1.0F},
-           CornerRadius(theme.shapes.medium)),
+    }.With(Padding(12.0F), Spacing(8.0F), CrossAlign(CrossAxisAlignment::Stretch),
+           Background(theme.colors.surface_container_low), Border{theme.colors.outline, 1.0F},
+           CornerRadius(theme.shapes.extra_small)),
   }.With(Spacing(14.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
 
@@ -673,7 +672,10 @@ View SettingsTerminal() {
   Views history;
   for (const int count : {0, 1000, 10000, 50000, 100000}) {
     history.Add(Choice(
-        SettingsLabel(std::to_string(count), theme).With(Padding(10.0F)), theme, std::to_string(count),
+        Row{SettingsLabel(std::to_string(count), theme)}
+            .With(Frame{.min_height = IsMobilePlatform() ? 44.0F : desktop::TabStrip(theme)},
+                  Padding(EdgeInsets::Symmetric(12.0F, 4.0F)), CrossAlign(CrossAxisAlignment::Center)),
+        theme, std::to_string(count),
         "terminal-history-" + std::to_string(count), settings.scrollback_lines == count, [store, count] {
           auto next = store->Get();
           next.terminal.scrollback_lines = count;
@@ -681,7 +683,6 @@ View SettingsTerminal() {
         }));
   }
   return Column {
-    Text(l10n::terminal_appearance_hint, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
     pref::Toggle("terminal-follow-theme", l10n::terminal_follow_theme, settings.follow_theme, [store](bool follow) {
       auto next = store->Get();
       next.terminal.follow_theme = follow;
@@ -706,13 +707,17 @@ View SettingsTerminal() {
     SectionLabel(l10n::terminal_history, theme),
     Flow {std::move(history)}.With(Spacing(6.0F)),
     Text(l10n::terminal_history_hint, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
-    Button(l10n::restore_defaults).OnClick([store, font] {
-      auto next = store->Get();
-      next.terminal = TerminalPreferences::Default();
-      store->Set(std::move(next));
-      font = TextEditingValue{};
-    }).Key("terminal-reset"),
-  }.With(Spacing(10.0F), CrossAlign(CrossAxisAlignment::Stretch));
+    Divider(),
+    Flow {
+      Text(l10n::terminal_appearance_hint, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
+      Button(l10n::restore_defaults).OnClick([store, font] {
+        auto next = store->Get();
+        next.terminal = TerminalPreferences::Default();
+        store->Set(std::move(next));
+        font = TextEditingValue{};
+      }).Key("terminal-reset"),
+    }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
+  }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
 
 [[huxerui::composable]]
@@ -770,24 +775,24 @@ View SettingsDialog(DialogContext context, std::vector<NavigationPage> extra_pag
   std::vector<NavigationPage> pages{
     {"appearance-options", l10n::appearance,
       {l10n::light, l10n::dark, l10n::follow_system, l10n::ui_font_scale, l10n::settings_theme_keyword, "theme"},
-      [](DialogContext) { return SettingsAppearance(); }},
+      [](DialogContext) { return SettingsAppearance(); }, false, app::images::appearance},
     {"editor-options", l10n::editor, {l10n::text_size, l10n::code_font, l10n::code_font_family,
       l10n::code_font_bundled, l10n::code_font_reset, l10n::settings_editor_size_keyword},
-      [](DialogContext) { return SettingsEditor(); }},
+      [](DialogContext) { return SettingsEditor(); }, false, app::images::file_pen},
     {"terminal-options", l10n::terminal,
       {l10n::terminal_font_family, l10n::terminal_font_size, l10n::terminal_history, l10n::terminal_follow_theme,
        l10n::terminal_background_hint, l10n::terminal_history_hint, l10n::terminal_system_font},
-      [](DialogContext) { return SettingsTerminal(); }},
+      [](DialogContext) { return SettingsTerminal(); }, false, app::images::terminal},
     {"status-bar-options", l10n::settings_status_bar,
       {l10n::status_left_count, l10n::status_right_count, l10n::status_overflow_hint, l10n::status_positions,
        l10n::status_positions_hint, l10n::status_position_reset, "status bar", "left", "right", "overflow", "position", "hidden"},
-      [](DialogContext) { return SettingsStatusBar(); }},
+      [](DialogContext) { return SettingsStatusBar(); }, false, app::images::status_bar},
     {"syntax-options", l10n::syntax_rules, {l10n::syntax_import, l10n::syntax_template,
       l10n::syntax_rules_hint, l10n::settings_highlight_keyword, "SweetLine", "highlight"},
-      [](DialogContext) { return SettingsSyntax(); }},
+      [](DialogContext) { return SettingsSyntax(); }, false, app::images::inline_code},
   };
   if (!IsMobilePlatform()) pages.push_back({"keyboard-shortcuts", l10n::keyboard, {l10n::settings_shortcuts_keyword, l10n::editor},
-      [](DialogContext) { return KeyboardSettings(); }});
+      [](DialogContext) { return KeyboardSettings(); }, false, app::images::keyboard});
   for (auto& page : extra_pages) pages.push_back(std::move(page));
   // Full-page extensions own their save policy. The shared footer only reports host failures.
   View footer;

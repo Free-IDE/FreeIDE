@@ -290,8 +290,10 @@ void PluginSettingsSearchFlow(const std::shared_ptr<PlatformResources>& resource
   search.ReplaceText("no-such-keyword");
   Check(ui.Find(UiSelector::Text("No matches")).Exists() && draft.One().value == "unapplied",
         "An empty result list keeps the current plugin draft mounted");
-  search.ReplaceText("");
-  Check(draft.One().value == "unapplied", "Clearing search preserves the plugin draft");
+  ui.FindSemantics(UiSemanticSelector::Label("Clear search"))
+      .PerformSemanticAction({SemanticActionKind::Activate, {}});
+  Check(search.One().value == "" && ui.Find(UiSelector::Key("nav-editor-options")).Exists() &&
+            draft.One().value == "unapplied", "Clearing search restores navigation and preserves the plugin draft");
   const auto done = ui.FindSemantics(UiSemanticSelector::Identifier("settings-done")).One();
   Check(done.bounds.y >= 0 && done.bounds.y + done.bounds.height <= 520.5F,
         "Compact settings footer remains on screen");
@@ -352,6 +354,15 @@ void SettingsFlow(Size viewport, std::optional<File> directory, bool compact,
   const auto panel = ui.Find(UiSelector::Key("settings-dialog")).One().bounds;
   const auto scroll = ui.Find(UiSelector::Key("appearance-options"));
   const auto options = scroll.One().bounds;
+  const auto field = ui.Find(UiSelector::Key("navigation-search-field")).One().bounds;
+  const auto nav = ui.Find(UiSelector::Key("nav-appearance-options")).One().bounds;
+  if (compact) {
+    Check(nav.height >= 44.0F && nav.y + nav.height <= options.y,
+          "Compact settings keep the touch targets above the content");
+  } else {
+    Check(field.height <= 36.0F && nav.height <= 34.0F && field.x + field.width <= options.x,
+          "Desktop settings use a compact search and navigation column beside the content");
+  }
   Check(options.y + options.height <= panel.y + panel.height,
         "The options scroll viewport stays inside the dialog in a short window");
   const auto theme_bounds = [&](std::string_view key) { return ui.Find(UiSelector::Key(key)).One().bounds; };

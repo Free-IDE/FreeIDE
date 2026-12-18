@@ -3,6 +3,7 @@
 #include "appearance.h"
 #include "app_resources.h"
 #include "labels.h"
+#include "navigation_dialog.h"
 
 #include <algorithm>
 #include <map>
@@ -143,7 +144,7 @@ View PluginListItem(const InstalledPluginEntry& entry, bool selected, const Them
   const auto& colors = theme.colors;
   const auto foreground = selected ? colors.on_primary_container : colors.on_surface;
   return Row{
-      Image(app::images::code_block).Tint(foreground)
+      Image(app::images::extensions).Tint(foreground)
           .With(Frame{.width = 20.0F, .height = 20.0F}, Semantics{.hidden = true}),
       Column{EllipsizedLabel(entry.id, foreground),
              Text(PluginSubtitle(entry, resources), TextRole::Label)
@@ -160,8 +161,10 @@ View PluginListItem(const InstalledPluginEntry& entry, bool selected, const Them
 
 View PluginDetails(const InstalledPluginEntry& entry, bool busy, const ThemeSpec& theme, const Resources& resources) {
   return Column{
-      Text(entry.id, TextRole::Title).LineLimit(2).Overflow(TextOverflow::Ellipsis),
-      Text(PluginSubtitle(entry, resources))
+      Text(entry.id).Style(TextStyle{Font::FromFamily(theme.typography.family, theme.typography.body_medium)
+          .WithWeight(FontWeight::SemiBold), theme.colors.on_surface})
+          .LineLimit(2).Overflow(TextOverflow::Ellipsis).With(Tooltip(entry.id)),
+      Text(PluginSubtitle(entry, resources), TextRole::Label)
           .With(Foreground(theme.colors.on_surface_variant)),
       Flow{Button(entry.enabled ? l10n::plugins_disable : l10n::plugins_enable)
                .OnClick(entry.toggle).With(DialogActionFrame(), Enabled(!busy)),
@@ -205,8 +208,7 @@ View PluginManagerPage(std::vector<InstalledPluginEntry> entries, View status, V
     return ScrollView(std::move(content)).With(Grow(), ScrollBar());
   };
   auto list = Column{
-      TextField(query).Placeholder(l10n::plugins_search).Variant(TextFieldVariant::Outlined)
-          .OnChanged([query](const TextEditingValue& value) { query = value; }).Key("plugin-search"),
+      SettingsSearch(query, l10n::plugins_search, "plugin-search", "plugin-search"),
       scroll_area(Column{wide ? View{} : status, Column{std::move(rows)}.With(Spacing(3.0F),
           CrossAlign(CrossAxisAlignment::Stretch))}.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Stretch))),
   }.With(Spacing(8.0F), CrossAlign(CrossAxisAlignment::Stretch)).Key("plugin-list");
