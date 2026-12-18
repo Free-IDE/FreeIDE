@@ -37,6 +37,7 @@ if (TARGET HuxerUI::testing)
     endif ()
     add_executable(folio_command_palette_tests folio_command_palette.cpp ${folio_preview_sources})
     target_compile_definitions(folio_command_palette_tests PRIVATE
+        FREEIDE_UI_TEST=1
         FREEIDE_APP_NAME="${FREEIDE_APP_NAME}" FREEIDE_APP_VERSION="${PROJECT_VERSION}")
     target_compile_options(folio_command_palette_tests PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,MSVC>:/utf-8>)
     huxerui_enable_codegen(folio_command_palette_tests)
