@@ -4124,13 +4124,14 @@ View WorkbenchPanes(WorkbenchActions actions, bool desktop, ViewportClass viewpo
 #endif
   const auto& theme = UseTheme();
   if (!left_rail && viewport != ViewportClass::Compact) {
-    left_rail = WorkbenchRailButton(app::images::folder, l10n::files, "side-panel-files", left_visible,
+    // The rail grows to fill the window. Keep the standalone button at its intrinsic height.
+    left_rail = Column{WorkbenchRailButton(app::images::folder, l10n::files, "side-panel-files", left_visible,
         [actions, workspace] {
           workspace->left_panel = std::string{};
           workspace->prefer_right_panel = false;
           actions.sidebar_open = !actions.sidebar_open.Get();
           actions.folio->Persist(*workspace);
-        });
+        })}.With(CrossAlign(CrossAxisAlignment::Center));
   }
   auto settings = WorkbenchRailButton(app::images::settings, l10n::settings, "open-settings", false,
       [actions] { actions.Execute(FolioCommand::Settings); })
