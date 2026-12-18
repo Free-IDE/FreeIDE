@@ -2,46 +2,41 @@
   <img src="platform/web/favicon.svg" width="72" alt="">
 </p>
 <h1 align="center">FreeIDE</h1>
-<p align="center">一款开源代码编辑器，在同一个窗口里浏览项目、编辑大文件、审查代码变更。</p>
+<p align="center"><strong>一款开源、跨平台的代码编辑器</strong><br>
+在同一个工作区里阅读源码、运行测试、审查变更。</p>
 <p align="center">
   <a href="https://github.com/Free-IDE/FreeIDE/releases/latest"><strong>下载 FreeIDE</strong></a> ·
-  <a href="docs/user-guide.md">使用指南</a> ·
+  <a href="docs/user-guide.md">文档</a> ·
   <a href="docs/plugins.md">插件</a> ·
-  <a href="docs/build.md">源码构建</a> ·
   <a href="README.md">English</a>
 </p>
 
-![Linux 上的 FreeIDE，左侧显示 Orbit 项目和 C++ 大纲，底部面包屑定位到 advance()](docs/images/workspace-zh.png)
+![FreeIDE 的项目工作区，左侧是文件树和代码大纲，底部显示光标所在的函数](docs/images/workspace-zh.png)
 
-## 选择版本
+## 从整个项目到一行代码
 
-**[下载发行版](https://github.com/Free-IDE/FreeIDE/releases/latest)**，按系统和处理器架构选择 Windows、macOS、Linux 或 Android 安装包。iOS 安装包需要自行签名。
+文件树展示项目结构，紧挨着的大纲列出当前文件中的类型和函数。即使函数声明已经滚出屏幕，编辑器底部的面包屑仍会显示光标所在的命名空间和函数。
 
-**[从源码构建](docs/build.md)**，体验图中的功能。截图来自 Linux ARM64 上的 `main` 分支，安装了[文件图标插件](https://github.com/Free-IDE/Plugin-MaterFileIcon)和 [Git 插件](https://github.com/Free-IDE/Plugin-Git)。已发布的 v0.1.0 早于这套插件和界面更新。
+**大文件阅读**　语法高亮优先处理屏幕上可见的代码。跳到长文件深处时，FreeIDE 先为眼前的代码着色，再根据上文补全跨行注释、字符串等细节。
 
-## 打开一个项目试试
+**分屏与终端**　桌面上，接口和实现可以并排阅读，项目终端就在编辑区下方。收起终端后，正在运行的构建和测试仍会继续。
 
-1. **定位函数。** 选择「打开文件夹…」，打开一份源码，点击左下角「大纲」中的函数名。底部面包屑会显示当前文件和光标所在的函数。
-2. **检查修改。** 改一行代码，点击「与上次保存的版本比较」，用上下箭头逐处查看差异。普通文件也能用，无需初始化 Git 仓库。
-3. **运行测试。** 在桌面端点击「终端 → 新建终端」。选中本地项目后，新终端会从项目目录启动。收起面板，终端会话仍会保留。
+## 从一次修改到一次提交
 
-按 <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd> 打开命令面板，输入中文关键词查找命令和快捷键。macOS 上使用 <kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>P</kbd>。
+即使是一份独立的文本文件，FreeIDE 也能在原文中标出自上次保存以来的增删和修改。
 
-## 提交前，先看清哪些改动会被提交
+[Git 插件](https://github.com/Free-IDE/Plugin-Git)把对比范围扩展到工作区、暂存区和提交历史。差异与源码共用编辑器标签栏，支持左右对照和统一视图。侧栏用提交图展示分支历史，也提供暂存、提交和推送功能。
 
-图中只有 `config.json` 已暂存。点击工作区的 `orbit.cpp`，[Git 插件](https://github.com/Free-IDE/Plugin-Git)会在编辑器标签页里左右对比暂存区和磁盘上的文件。你可以切换到统一视图，也可以打开「提交图」查看历史版本。
+![FreeIDE 的 Git 双栏对比，连线标出两个版本中相互对应的修改](docs/images/git-diff-zh.png)
 
-![Git 面板中 config.json 已暂存，左右编辑器显示 orbit.cpp 尚未暂存的两处修改](docs/images/git-diff-zh.png)
+## 可扩展的工作区
 
-Linux 版本默认关闭实验性插件支持。构建时先[启用插件支持](docs/build.md#enable-linux-plugins)，再[安装与当前平台和 SDK 匹配的插件包](docs/plugins.md#install-a-bundle)。原生插件拥有当前账户的权限，请只安装可信来源的插件。
+FreeIDE 内置 Maple Mono 字体和八套主题。界面缩放和代码字号可独立调整，快捷键和语法规则也能自定义。原生插件可以为工作区添加[文件图标](https://github.com/Free-IDE/Plugin-MaterFileIcon)、命令、侧栏面板和文件处理器。
 
-## 继续探索
+FreeIDE 面向 Windows、macOS、Linux、Android 和 iOS。上图展示 Linux ARM64 开发版及可选插件。各平台和[发行版本](https://github.com/Free-IDE/FreeIDE/releases)的功能有所不同，Linux 原生插件支持仍处于实验阶段。
 
-| 想做什么 | 从这里开始 |
-| --- | --- |
-| 设置字体、主题、快捷键或语法高亮 | [编辑器设置](docs/user-guide.md#settings-and-shortcuts) |
-| 了解 Linux 大文件读取方式和编译选项 | [Linux 构建指南](docs/build.md#check-large-file-performance) |
-| 开发侧栏面板、命令或文件处理器 | [插件开发](docs/plugins.md#develop-a-plugin) |
-| 反馈问题 | [提交 Issue](https://github.com/Free-IDE/FreeIDE/issues/new)，附上系统、版本和复现步骤 |
+---
 
-FreeIDE 基于 [HuxerUI](https://github.com/HuxerUI/HuxerUI) 和 [Lib-CodeEditor](https://github.com/HuxerUI/Lib-CodeEditor) 构建。 [MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES)
+基于 [HuxerUI](https://github.com/HuxerUI/HuxerUI) 和 [Lib-CodeEditor](https://github.com/HuxerUI/Lib-CodeEditor) 构建，采用 [MIT 许可证](LICENSE)。
+
+[源码构建](docs/build.md) · [插件开发](docs/plugins.md#develop-a-plugin) · [问题反馈](https://github.com/Free-IDE/FreeIDE/issues) · [第三方声明](THIRD_PARTY_NOTICES)
