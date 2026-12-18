@@ -30,6 +30,14 @@ struct EditorPreviewLocation {
     bool operator==(const EditorPreviewLocation&) const = default;
 };
 
+// Optional browser service. Only the host owns the native platform factory.
+// Pass a self-contained page. The renderer accepts no external navigation.
+struct BrowserPreview {
+    huxerui::View (*render)(std::shared_ptr<const std::string> page) = nullptr;
+    static BrowserPreview Default() { return {}; }
+    bool operator==(const BrowserPreview&) const = default;
+};
+
 // Optional host service. Tokens use byte offsets in the UTF-8 code block.
 struct PreviewHighlighting {
     struct Token {

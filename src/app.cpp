@@ -1,4 +1,14 @@
 #include <huxerui/huxerui.h>
+#ifndef FREEIDE_UI_TEST
+#include "freeide_browser_config.h"
+#endif
+#ifdef FREEIDE_HAS_WEBVIEW
+#include <huxerui/webview.h>
+#include <freeide_editor_provider.h>
+namespace folio {
+freeide::plugins::BrowserPreview BrowserService();
+}
+#endif
 
 #include <algorithm>
 #include <array>
@@ -568,9 +578,13 @@ View App() {
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
   const auto editor_service = UseService<folio::EditorPluginService>();
 #endif
+  View workbench = folio::Workbench(dispatch);
+#ifdef FREEIDE_HAS_WEBVIEW
+  workbench = ProvideEnvironment(folio::BrowserService(), std::move(workbench));
+#endif
   // The application root receives keys even when no child control owns focus.
   return Stack {
-    Theme(folio::FolioTheme(folio::ResolveTheme(settings.theme, brightness), settings.ui_font_percent), folio::Workbench(dispatch)),
+    Theme(folio::FolioTheme(folio::ResolveTheme(settings.theme, brightness), settings.ui_font_percent), std::move(workbench)),
   }.On<ViewEvents::KeyIntercept>([=](const KeyEvent& event) {
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
     if (event.key == Key::R && event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta &&
@@ -587,7 +601,12 @@ const Application application{
     {
         .window = folio::FolioWindowOptions(),
         .show_debug_overlay = false,
-        .application_hooks = {folio::InstallFolio},
+        .application_hooks = {
+#ifdef FREEIDE_HAS_WEBVIEW
+            huxerui::InstallWebView,
+#endif
+            folio::InstallFolio,
+        },
         .window_hooks = {folio::InstallWorkbench},
     }
 };

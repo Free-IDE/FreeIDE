@@ -13,6 +13,7 @@ project(FreeIDE VERSION 0.2.0 LANGUAGES NONE)
 option(FREEIDE_BUILD_TESTS "Build FreeIDE C++ tests" OFF)
 # Linux desktop hosting is opt-in until its SDK/ABI is published for plugins.
 option(FREEIDE_ENABLE_DESKTOP_PLUGINS "Enable experimental Linux desktop plugin hosting" OFF)
+option(FREEIDE_ENABLE_WEBVIEW "Provide the Linux WebKit browser for preview plugins" OFF)
 include("${CMAKE_CURRENT_SOURCE_DIR}/HuxerUIProject.cmake")
 if (HUXERUI_PROJECT_PLAN_ONLY)
     return()
@@ -246,6 +247,20 @@ if(NOT HUXERUI_LIBRARY_GRAPH_ONLY)
         pkg_check_modules(FOLIO_GIO REQUIRED IMPORTED_TARGET gio-2.0)
         pkg_check_modules(FOLIO_GTK4 REQUIRED IMPORTED_TARGET gtk4>=4.14)
         target_link_libraries(${PROJECT_NAME} PRIVATE PkgConfig::FOLIO_GIO PkgConfig::FOLIO_GTK4)
+        if (FREEIDE_ENABLE_WEBVIEW)
+            if (NOT FREEIDE_ENABLE_DESKTOP_PLUGINS)
+                message(FATAL_ERROR "Browser previews require FREEIDE_ENABLE_DESKTOP_PLUGINS")
+            endif ()
+            pkg_check_modules(FREEIDE_WEBKIT REQUIRED webkitgtk-6.0>=2.40)
+            FetchContent_Declare(freeide_webview
+                GIT_REPOSITORY https://github.com/HuxerUI/Lib-WebView.git
+                GIT_TAG c14791653131e206246352c3196ef6d920d48224
+                SOURCE_SUBDIR _freeide_source_only)
+            FetchContent_MakeAvailable(freeide_webview)
+            huxerui_use_library(${PROJECT_NAME} TARGET HuxerUI::WebView PATH "${freeide_webview_SOURCE_DIR}")
+            target_sources(${PROJECT_NAME} PRIVATE platform/linux/browser_preview.cpp)
+            set(FREEIDE_HAS_WEBVIEW ON)
+        endif ()
         option(FREEIDE_PLUGIN_FD_FALLBACK "Support Linux containers unable to load plugins via /proc/self/fd" OFF)
         if (FREEIDE_ENABLE_DESKTOP_PLUGINS AND FREEIDE_PLUGIN_FD_FALLBACK)
             target_sources(${PROJECT_NAME} PRIVATE platform/linux/plugin_loader.cpp)
@@ -262,6 +277,8 @@ if(NOT HUXERUI_LIBRARY_GRAPH_ONLY)
             endif ()
         endif ()
     endif ()
+    file(CONFIGURE OUTPUT "${folio_syntax_include}/freeide_browser_config.h"
+        CONTENT "#cmakedefine FREEIDE_HAS_WEBVIEW 1\n")
     if (IOS)
         # HuxerUI's iOS core collects registered HuxerUI libraries. Xcode also
         # needs the ordinary CMake archives used by those libraries.
