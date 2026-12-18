@@ -69,8 +69,14 @@ struct SourceEditorOptions {
 };
 
 huxerui::View SourceEditorPane(huxerui::codeeditor::EditorController editor, SourceEditorOptions options);
-huxerui::View ComparisonDialog(huxerui::DialogContext context, std::string title, std::string language,
-                               std::shared_ptr<const std::string> original, huxerui::codeeditor::Document modified);
+struct Comparison {
+  std::string filename;
+  std::string title;
+  huxerui::codeeditor::Document original;
+  huxerui::codeeditor::Document modified;
+  std::uint64_t revision;
+};
+huxerui::View ComparisonPane(std::shared_ptr<const Comparison> comparison, std::string language);
 using WorkbenchKeyHandler = std::function<bool(const huxerui::KeyEvent&)>;
 huxerui::View Workbench(huxerui::State<WorkbenchKeyHandler> dispatch);
 huxerui::WindowOptions FolioWindowOptions();

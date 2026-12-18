@@ -1,6 +1,7 @@
 #include <huxerui/huxerui.h>
 
 #include <algorithm>
+#include <array>
 
 #include "app_resources.h"
 #include "appearance.h"
@@ -228,39 +229,72 @@ View WindowStatusBar(std::shared_ptr<EditorStatusSource> source, std::string mes
 }
 
 [[huxerui::composable]]
-View ComparisonDialog(DialogContext context, std::string title, std::string language,
-                      std::shared_ptr<const std::string> original, ce::Document modified) {
-  const auto editor = ce::UseCodeEditor();
+View ComparisonPane(std::shared_ptr<const Comparison> comparison, std::string language) {
+  const auto controller = ce::UseDiffEditor();
   const auto& theme = UseTheme();
-  const auto& prefs = UseService<SettingsStore>()->Get().editor;
-  const auto provider = UseState(std::shared_ptr<SourceHighlighter>{});
-  Lifecycle([provider, language] {
-    if (!language.empty() && language != "text") provider = std::make_shared<SourceHighlighter>(language, nullptr);
-  }, language);
-  const auto changes = UseState(false);
-  ce::EditorOptions options;
-  options.document = modified;
-  options.settings.read_only = true;
-  options.settings.editor_text_size = static_cast<float>(prefs.text_size);
-  options.settings.font_family = CodeFontFamily(prefs);
+  const auto settings = UseService<SettingsStore>();
+  const auto& prefs = settings->Get().editor;
+  const auto syntax = settings->SyntaxFor(comparison->filename, language);
+  const auto id = syntax ? syntax->name : language;
+  const auto providers = UseState(std::array<std::shared_ptr<SourceHighlighter>, 2>{});
+  Lifecycle([providers, id, syntax] {
+    if (id.empty() || id == "text") return;
+    const auto make = [&] { return std::make_shared<SourceHighlighter>(id, syntax ? syntax->highlight : nullptr); };
+    providers = std::array{make(), make()};
+  }, id, syntax);
+  const auto split = UseState(UseViewportClass() != ViewportClass::Compact);
+  const auto folded = UseState(false);
+  const auto stats = UseState(ce::DiffStats{});
+  ce::DiffOptions options;
+  options.original.document = comparison->original;
+  options.modified.document = comparison->modified;
+  options.original.read_only = options.modified.read_only = true;
+  options.diff_settings.show_hunk_actions = false;
+  options.diff_settings.view_mode = split.Get() ? ce::DiffViewMode::SideBySide : ce::DiffViewMode::Unified;
+  options.diff_settings.collapse_unchanged_regions = folded.Get();
+  options.editor_settings.editor_text_size = static_cast<float>(prefs.text_size);
+  options.editor_settings.font_family = CodeFontFamily(prefs);
+  options.editor_settings.line_spacing_mult = desktop::editor_line_spacing;
+  options.editor_settings.line_number_margin = desktop::inset;
+  options.editor_settings.content_start_padding = desktop::inset;
   options.theme = ce::EditorTheme::FromThemeSpec(theme);
   ConfigureSyntaxColors(*options.theme);
-  if (provider.Get()) options.decoration_providers.push_back(provider.Get());
-  return ScrollableDialogPanel(
+  if (providers.Get()[0]) {
+    options.original.decoration_providers.push_back(providers.Get()[0]);
+    options.modified.decoration_providers.push_back(providers.Get()[1]);
+  }
+  const auto toggle = split.Get() ? l10n::diff_unified : l10n::diff_split;
+  const auto fold = folded.Get() ? l10n::diff_expand : l10n::diff_collapse;
+  const auto& count = stats.Get();
+  const auto summary = "+" + std::to_string(count.added_lines) + "  −" + std::to_string(count.deleted_lines)
+      + "  ~" + std::to_string(count.modified_lines);
+  return Column{
       Row{
-        Text(title, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow(), Tooltip(title)),
+        Text(comparison->title, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
+            .With(Grow(), Tooltip(comparison->title)),
+        Text(summary, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
+        IconButton(app::images::compare, toggle).OnClick([controller, split] {
+          split = !split.Get();
+          controller.SetViewMode(split.Get() ? ce::DiffViewMode::SideBySide : ce::DiffViewMode::Unified);
+        }).With(Tooltip(toggle)),
+        IconButton(app::images::indent, fold).OnClick([controller, folded] {
+          folded = !folded.Get();
+          if (folded.Get()) controller.CollapseAllUnchangedRegions();
+          else controller.ExpandAllUnchangedRegions();
+        }).With(Tooltip(fold)),
         IconButton(app::images::chevron_up, l10n::previous_change)
-            .OnClick([editor] { editor.GoToPreviousDiffHunk(); }).With(Enabled(changes.Get())),
+            .OnClick([controller] { controller.GoToPreviousHunk(); })
+            .With(Enabled(count.hunk_count > 0), Tooltip(l10n::previous_change)),
         IconButton(app::images::chevron_down, l10n::next_change)
-            .OnClick([editor] { editor.GoToNextDiffHunk(); }).With(Enabled(changes.Get())),
-        IconButton(app::images::close, l10n::close).OnClick([context] { context.Dismiss(); }),
-      }.With(CrossAlign(CrossAxisAlignment::Center)),
-      ce::CodeEditor(editor, std::move(options))
-          .On<ce::EditorEvents::DocumentLoaded>([editor, original] { editor.SetDiffOriginal(*original); })
-          .On<ce::EditorEvents::DiffUpdated>([changes](const ce::DiffUpdatedEvent& event) {
-            changes = !event.result.hunks.empty();
-          }).With(Frame{.height = 640.0F}, ClipChildren()).Key("plugin-comparison"),
-      {}, theme, 1120.0F).With(Padding(12.0F), Spacing(6.0F));
+            .OnClick([controller] { controller.GoToNextHunk(); })
+            .With(Enabled(count.hunk_count > 0), Tooltip(l10n::next_change)),
+      }.With(Padding(EdgeInsets::Symmetric(desktop::inset, 0.0F)), CrossAlign(CrossAxisAlignment::Center)),
+      Divider(),
+      ce::DiffEditor(controller, std::move(options))
+          .On<ce::DiffEvents::DiffUpdated>([stats](const ce::DiffUpdatedEvent& event) {
+            stats = event.result.stats;
+          }).With(Grow()).Key("plugin-comparison"),
+  }.With(Grow(), CrossAlign(CrossAxisAlignment::Stretch), ClipChildren());
 }
 
 [[huxerui::composable]]

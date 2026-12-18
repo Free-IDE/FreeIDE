@@ -177,6 +177,7 @@ struct DocumentTab {
   DocumentId id;
   std::string draft_name;
   DocumentContent content;
+  State<std::shared_ptr<const Comparison>> comparison{std::shared_ptr<const Comparison>{}};
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
   State<std::string> preview_provider{std::string{}};
 #endif
@@ -194,6 +195,7 @@ struct DocumentTab {
         saved(std::move(original)) {}
 
   std::string Name() const {
+    if (const auto& diff = comparison.Get()) return std::filesystem::path(diff->filename).filename().string();
     const auto& original = saved.Get();
     return original ? original->target->Name() : draft_name;
   }
@@ -204,7 +206,7 @@ struct DocumentTab {
   }
 
   bool Busy() const { return saving.Get(); }
-  bool IsReadOnly() const { return saved.Get() && saved.Get()->plugin_preview; }
+  bool IsReadOnly() const { return comparison.Get() || (saved.Get() && saved.Get()->plugin_preview); }
 };
 
 using Tab = std::shared_ptr<DocumentTab>;
@@ -684,6 +686,7 @@ public:
   void ReportCommandResult(const freeide::plugins::CommandResult& result) const;
 #endif
   void NewDocument(bool sample = false) const;
+  void ShowComparison(std::string filename, std::string title, std::string before, std::string after) const;
   void NewWindow() const;
   void ShowSettings(std::string page = "appearance-options") const;
 #ifdef FREEIDE_HAS_PLUGINKIT
@@ -774,10 +777,10 @@ bool WorkbenchActions::CanExecute(FolioCommand command, const CommandTarget& tar
     return ready() && !tab->IsReadOnly() && !tab->Busy() &&
         (tab->saved.Get() || picker->CanOpenDirectories(true) || picker->CanSaveFiles());
   case FolioCommand::SaveAs:
-    return ready() && !tab->Busy() &&
+    return ready() && !tab->comparison.Get() && !tab->Busy() &&
         (picker->CanOpenDirectories(true) || picker->CanSaveFiles());
   case FolioCommand::Find:
-    return ready();
+    return ready() && !tab->comparison.Get();
   case FolioCommand::FindReplace:
     return ready() && !tab->IsReadOnly();
   case FolioCommand::OpenCommandPalette:
@@ -1119,6 +1122,19 @@ Tab WorkbenchActions::AddTab(std::string name, std::string text, std::shared_ptr
   workspace->DockTab(tab, workspace->selected.Get(), DockPlacement::TabAfter);
   Select(tab);
   return tab;
+}
+
+void WorkbenchActions::ShowComparison(std::string filename, std::string title,
+                                      std::string before, std::string after) const {
+  if (!window.IsOpen() || !Available()) return;
+  // Reuse a single transient review tab. Neither snapshot is a file target or a draft.
+  const auto& tabs = workspace->tabs.Get();
+  const auto found = std::ranges::find_if(tabs, [](const Tab& tab) { return tab->comparison.Get() != nullptr; });
+  const auto tab = found == tabs.end() ? AddTab(filename, {}) : *found;
+  const auto revision = tab->comparison.Get() ? tab->comparison.Get()->revision + 1 : 1;
+  tab->comparison = std::make_shared<const Comparison>(Comparison{
+      std::move(filename), std::move(title), ce::Document(std::move(before)), ce::Document(std::move(after)), revision});
+  Select(tab);
 }
 
 void WorkbenchActions::NewDocument(bool sample) const {
@@ -3112,7 +3128,8 @@ View FileTab(WorkbenchActions actions, Tab tab, bool selected, bool active_group
   const auto hovered = UseState(false);
   const auto name = tab->Name();
   const auto& saved = tab->saved.Get();
-  const auto tooltip = saved ? LocationLabel(*saved->target) : name;
+  const auto& comparison = tab->comparison.Get();
+  const auto tooltip = comparison ? comparison->title : saved ? LocationLabel(*saved->target) : name;
   const bool dirty = tab->Dirty();
   const auto foreground = selected || hovered.Get() ? colors.on_surface : colors.on_surface_variant;
   const auto background = selected ? (active_group ? colors.primary_container : colors.surface)
@@ -3135,7 +3152,8 @@ View FileTab(WorkbenchActions actions, Tab tab, bool selected, bool active_group
     indication.ripple = RippleEffect{.color = color};
   }
   auto select = Row {
-    NamedIcon(*actions.folio, name, colors.primary, theme.brightness == ThemeBrightness::Light,
+    comparison ? Glyph(app::images::compare, colors.primary, desktop::file_icon) :
+        NamedIcon(*actions.folio, name, colors.primary, theme.brightness == ThemeBrightness::Light,
               desktop::file_icon, saved ? IconPath(TabFolderLocation(tab, saved->target).path) : std::string{},
               IconLanguage(name)),
     EllipsizedLabel(name, foreground, {}, font).With(Grow()),
@@ -3368,6 +3386,9 @@ View DocumentArea(WorkbenchActions actions) {
                     Semantics{.identifier = "restore-document"}),
         }.With(Grow(), Padding(18.0F), Spacing(12.0F), MainAlign(MainAxisAlignment::Center),
                CrossAlign(CrossAxisAlignment::Center));
+      } else if (const auto& diff = tab->comparison.Get()) {
+        page = ComparisonPane(diff, std::string(SourceLanguageFor(diff->filename)))
+            .With(Grow()).Key("comparison-" + std::to_string(diff->revision));
       } else {
         page = CodeDocumentPage(actions, tab, visible);
       }
@@ -3433,7 +3454,7 @@ View WorkbenchFooter(WorkbenchActions actions) {
   }
   const auto source = active && !active->unresolved.Get() ? active->status_source : nullptr;
   View trail;
-  const bool show_navigation = source && actions.application.SupportsMultipleWindows();
+  const bool show_navigation = source && !active->comparison.Get() && actions.application.SupportsMultipleWindows();
   UseSourceOutline(show_navigation ? source->navigation : nullptr,
                    show_navigation ? active->content.Snapshot() : nullptr,
                    show_navigation ? std::string(SourceLanguageFor(active->Name())) : std::string{});
@@ -4041,15 +4062,13 @@ struct MountedSidePanel {
 };
 
 [[huxerui::composable]]
-View PluginSidePanel(std::shared_ptr<FilePlugins> plugins, SidePanelInfo panel,
+View PluginSidePanel(WorkbenchActions actions, std::shared_ptr<FilePlugins> plugins, SidePanelInfo panel,
                      freeide::plugins::ProjectContext project, freeide::plugins::PanelFileContext file,
                      std::function<void()> close) {
   using freeide::plugins::DiffViewer;
-  const auto dialog = UseDialog();
   const auto viewer = UseState(DiffViewer{std::make_shared<const DiffViewer::Open>(
-      [dialog](std::string filename, std::string title, std::string before, std::string after) {
-        dialog.Show(ComparisonDialog, std::move(title), std::string(SourceLanguageFor(filename)),
-                    std::make_shared<const std::string>(std::move(before)), ce::Document(std::move(after)));
+      [actions](std::string filename, std::string title, std::string before, std::string after) {
+        actions.ShowComparison(std::move(filename), std::move(title), std::move(before), std::move(after));
       })});
   const auto mounted = UseState(std::shared_ptr<MountedSidePanel>{});
   const auto error = UseState(std::string{});
@@ -4154,7 +4173,7 @@ View WorkbenchPanes(WorkbenchActions actions, bool desktop, ViewportClass viewpo
           selected = std::string{};
           actions.folio->Persist(*actions.workspace);
         };
-        content = PluginSidePanel(plugins, *it, std::move(project), std::move(file), close).Key(it->id);
+        content = PluginSidePanel(actions, plugins, *it, std::move(project), std::move(file), close).Key(it->id);
         return it->id;
       }
       return {};
