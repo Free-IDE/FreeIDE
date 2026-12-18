@@ -1,6 +1,6 @@
 #include "cli_plugins.h"
 
-#if defined(_WIN32) && defined(FREEIDE_HAS_PLUGINKIT)
+#if defined(FREEIDE_HAS_PLUGINKIT) && (defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__)))
 
 #include <algorithm>
 #include <condition_variable>
@@ -15,9 +15,13 @@
 
 #include "file_plugins.h"
 
-// The pinned HuxerUI Windows SDK exports the GUI's directory resolver.
+// Use the same application data directory as the desktop GUI.
 namespace huxerui::detail {
+#ifdef _WIN32
 AppDirectories CreateWin32AppDirectories();
+#else
+AppDirectories CreateLinuxAppDirectories();
+#endif
 }
 
 namespace folio {
@@ -51,7 +55,13 @@ class CliRuntime final : public Runtime {
   }
 
  private:
-  std::optional<AppDirectories> CreateAppDirectories() override { return detail::CreateWin32AppDirectories(); }
+  std::optional<AppDirectories> CreateAppDirectories() override {
+#ifdef _WIN32
+    return detail::CreateWin32AppDirectories();
+#else
+    return detail::CreateLinuxAppDirectories();
+#endif
+  }
   void OnRuntimeStopped() override { stopped_ = true; }
 
   std::mutex mutex_;

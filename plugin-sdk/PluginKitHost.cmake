@@ -107,15 +107,24 @@ if (sdk_tool_platform STREQUAL "windows-x86_64-msvc")
     set(sdk_tool_name hpk.exe)
 endif ()
 set(sdk_tool_directory "${freeide_pluginkit_SOURCE_DIR}/prebuilt/hpk/${sdk_tool_platform}")
-foreach (tool_file IN ITEMS "${sdk_tool_name}" hpk.sources)
-    if (NOT EXISTS "${sdk_tool_directory}/${tool_file}")
-        message(FATAL_ERROR "Pinned PluginKit is missing the ${sdk_tool_platform} prebuilt ${tool_file}")
-    endif ()
-endforeach ()
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING AND NOT HPK_USE_PREBUILT_HOST_TOOL)
+    # Native offline builds can publish PluginKit's own source-built bundler.
+    _hpk_source_fingerprint("${freeide_pluginkit_SOURCE_DIR}" tool_fingerprint tool_inputs)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${tool_inputs})
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/hpk.sources" "${tool_fingerprint}\n")
+    set(sdk_tool_files "$<TARGET_FILE:hpk>" "${CMAKE_CURRENT_BINARY_DIR}/hpk.sources")
+else ()
+    foreach (tool_file IN ITEMS "${sdk_tool_name}" hpk.sources)
+        if (NOT EXISTS "${sdk_tool_directory}/${tool_file}")
+            message(FATAL_ERROR "Pinned PluginKit is missing the ${sdk_tool_platform} prebuilt ${tool_file}")
+        endif ()
+    endforeach ()
+    set(sdk_tool_files "${sdk_tool_directory}/${sdk_tool_name}" "${sdk_tool_directory}/hpk.sources")
+endif ()
 add_custom_target(FreeIDE-plugin-sdk
     ${runtime_sdk_commands}
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-        "${sdk_tool_directory}/${sdk_tool_name}" "${sdk_tool_directory}/hpk.sources"
+        ${sdk_tool_files}
         "${sdk_directory}"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
         "${freeide_pluginkit_SOURCE_DIR}/prebuilt/hpk/THIRD_PARTY_NOTICES.txt"
