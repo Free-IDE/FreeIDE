@@ -697,6 +697,7 @@ public:
   void PickOpen(OpenKind kind) const { PickOpen(OpenRequest{kind}); }
   void PickOpen(OpenRequest request) const;
   void OpenRecent(Recent item) const;
+  void ShowPathFolder(FileSource folder) const;
   void RemoveExternalFolder(const Entry& folder) const;
   void OpenKnown(Target target, Entry source_folder = {}) const;
   void OpenActivated() const;
@@ -1784,6 +1785,15 @@ Task<void> WorkbenchActions::OpenDirectory(FileSource directory, std::string rec
 
 OpenKind RecentOpenKind(RecentKind kind) {
   return kind == RecentKind::Folder ? OpenKind::Folder : OpenKind::File;
+}
+
+void WorkbenchActions::ShowPathFolder(FileSource folder) const {
+  if (!Available()) return;
+  workspace->left_panel = std::string{};
+  workspace->prefer_right_panel = false;
+  Launch(false, [self = *this, folder = std::move(folder)] {
+    return self.OpenDirectory(folder, {});
+  });
 }
 
 void WorkbenchActions::OpenRecent(Recent item) const {
@@ -3447,7 +3457,62 @@ View WorkbenchFooter(WorkbenchActions actions) {
   if (status.empty() && actions.folio->store->WriteFailed()) {
     status = UseString(l10n::workspace_write_failed);
   }
-  return WindowStatusBar(active && !active->unresolved.Get() ? active->status_source : nullptr, std::move(status));
+  const auto source = active && !active->unresolved.Get() ? active->status_source : nullptr;
+  View trail;
+  const bool show_navigation = source && actions.application.SupportsMultipleWindows();
+  UseSourceOutline(show_navigation ? source->navigation : nullptr,
+                   show_navigation ? active->content.Snapshot() : nullptr,
+                   show_navigation ? std::string(SourceLanguageFor(active->Name())) : std::string{});
+  if (show_navigation) {
+    std::vector<PathSegment> path;
+    const auto& saved = active->saved.Get();
+    if (saved) {
+      // Restored tabs may only have a root grant and the saved relative names.
+      auto folder = active->source_folder.Get();
+      if (folder && active->source_relative.size() > 1) {
+        auto parent = saved->target->reference.AsFile();
+        for (auto i = active->source_relative.size() - 1; i > 0; --i) {
+          if (parent) parent = parent->Parent();
+          path.push_back({active->source_relative[i - 1], [actions, folder, parent] {
+            if (parent) actions.ShowPathFolder({*parent, FileType::Directory, false});
+            else {
+              actions.sidebar_open = true;
+              actions.workspace->files_open = true;
+              actions.SetExpanded(folder, true);
+            }
+          }});
+        }
+      }
+      for (; folder; folder = folder->parent.lock()) {
+        path.push_back({folder->name, [actions, folder] {
+          if (!actions.Available()) return;
+          actions.sidebar_open = true;
+          actions.workspace->left_panel = std::string{};
+          actions.workspace->prefer_right_panel = false;
+          actions.workspace->files_open = true;
+          for (auto node = folder; node; node = node->parent.lock()) {
+            if (!node->expanded.Get() || node->load.Get() != FolderLoad::Loaded) actions.SetExpanded(node, true);
+          }
+        }});
+      }
+      if (path.empty()) {
+        if (const auto file = saved->target->reference.AsFile()) {
+          auto parent = file->Parent();
+          if (parent && !parent->Name().empty()) {
+            path.push_back({parent->Name(), [actions, parent = *parent] {
+              actions.ShowPathFolder({parent, FileType::Directory, false});
+            }});
+          }
+        }
+      }
+      std::ranges::reverse(path);
+    }
+    path.push_back({active->Name(), [nav = source->navigation] {
+      if (nav->jump) nav->jump(0);
+    }});
+    trail = SourceTrail(source->navigation, std::move(path)).Key(active->id);
+  }
+  return WindowStatusBar(source, std::move(status), std::move(trail));
 }
 
 View SidebarLabel(View icon, std::string label, Color color, bool desktop) {
@@ -3903,6 +3968,9 @@ View Sidebar(WorkbenchActions actions, bool desktop) {
           Padding(EdgeInsets::Symmetric(8.0F, desktop ? 0.0F : 2.0F)), Spacing(desktop::gap), CrossAlign(CrossAxisAlignment::Center))),
     Divider(),
     FilesSidebar(actions, desktop, row_height),
+    desktop && actions.workspace->Selected() && !actions.workspace->Selected()->unresolved.Get()
+        ? SourceOutline(actions.workspace->Selected()->status_source->navigation).Key(actions.workspace->Selected()->id)
+        : View{},
   }.With(CrossAlign(CrossAxisAlignment::Stretch), Background(colors.surface_container_low));
 }
 

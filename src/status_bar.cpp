@@ -86,7 +86,7 @@ View StatusGroup(std::vector<StatusBarEntry> items, int limit, bool right, std::
 }
 }
 [[huxerui::composable]]
-huxerui::View EditorStatusBar(std::vector<StatusBarEntry> entries, std::string message) {
+huxerui::View EditorStatusBar(std::vector<StatusBarEntry> entries, std::string message, huxerui::View trail) {
   using namespace huxerui;
   const auto settings=UseService<SettingsStore>();
   const auto preferences=settings->Get().status_bar;
@@ -106,7 +106,8 @@ huxerui::View EditorStatusBar(std::vector<StatusBarEntry> entries, std::string m
   const auto& colors=UseTheme().colors;
   return Column{
     Divider(),
-    Row{StatusGroup(std::move(left),preferences.left_limit,false,settings),StatusMessage(message).With(Grow()),
+    Row{StatusGroup(std::move(left),preferences.left_limit,false,settings),
+        (message.empty() && trail ? View(trail) : StatusMessage(message)).With(Grow()),
         StatusGroup(std::move(right),preferences.right_limit,true,settings)}
       .With(Frame{.min_height=25.0F},CrossAlign(CrossAxisAlignment::Center),Background(colors.surface))
       .OnClick([] {})

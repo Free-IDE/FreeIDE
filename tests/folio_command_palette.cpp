@@ -62,6 +62,32 @@ void Send(UiTest& ui, std::initializer_list<TextInputCommand> commands) {
   ui.Pump();
 }
 
+void SourceOutlineFlow() {
+  using namespace folio;
+  auto outline = [](std::string text, std::string language) {
+    return BuildOutline({}, TextSnapshot::Create(std::move(text))->document, std::move(language));
+  };
+  const auto cpp = outline("namespace tools {\r\nstruct Runner {\r\n /* void fake() {} */\r\n"
+                           " void run(\r\n int x) {\r\n log.Update([] { });\r\n"
+                           " const char* str = \"} class Fake {\";\r\n }\r\n};\r\n}\r\n", "cpp");
+  Check(cpp->symbols.size() == 3 && cpp->symbols.back().name == "run" &&
+        cpp->symbols.back().line == 3 && cpp->symbols.back().parent == 1 &&
+        cpp->AtLine(6) == 2 && cpp->AtLine(8) == 1 && cpp->AtLine(9) == 0 &&
+        cpp->AtLine(10) == OutlineSymbol::none, "C++ scopes exclude calls, comments and quoted braces");
+  const auto py = outline("class A:\n    \"\"\"\n    def fake():\n    \"\"\"\n"
+                          "    async def work(self):\n        pass\nresult = A()\n", "python");
+  Check(py->symbols.size() == 2 && py->symbols[1].parent == 0 && py->AtLine(5) == 1 &&
+        py->AtLine(6) == OutlineSymbol::none, "Python indentation determines method and class ranges");
+  const auto md = outline("# Guide\n~~~\n## hidden\n~~~\n### Page\n## Next\n", "markdown");
+  Check(md->symbols.size() == 3 && md->AtLine(2) == 0 && md->symbols[2].parent == 0,
+        "Fenced code cannot add headings to the Markdown path");
+  const auto large = TextSnapshot::Create(std::string(100001, '\n'));
+  std::stop_source cancelled;
+  cancelled.request_stop();
+  Check(DeferOutline(large->document) && !BuildOutline(cancelled.get_token(), large->document, "cpp"),
+        "Large documents defer indexing and honour cancellation");
+}
+
 void DesktopDropTargets() {
   using folio::DropArea;
   folio::DropLayout layout;
@@ -910,6 +936,7 @@ int main(int argc, char** argv) {
   try {
     Check(argc == 2, "The Folio resource package path is required");
     WebUrls();
+    SourceOutlineFlow();
     DesktopDropTargets();
     DesktopDropCopies(directory.Child("desktop-drop"));
     FileOpenRouting(directory.Child("file-open"));

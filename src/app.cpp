@@ -221,9 +221,9 @@ class SourceHighlighter final : public ce::DecorationProvider {
 } // namespace
 
 [[huxerui::composable]]
-View WindowStatusBar(std::shared_ptr<EditorStatusSource> source, std::string message) {
+View WindowStatusBar(std::shared_ptr<EditorStatusSource> source, std::string message, View trail) {
   const auto read = source ? source->reader.Get() : nullptr;
-  return EditorStatusBar(read ? (*read)() : std::vector<StatusBarEntry>{}, message)
+  return EditorStatusBar(read ? (*read)() : std::vector<StatusBarEntry>{}, message, std::move(trail))
       .With(Frame{.min_height = 26.0F});
 }
 
@@ -364,6 +364,18 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
   editor_options.language_configuration = language.Get();
   if (const auto& provider = highlighter.Get()) editor_options.decoration_providers.push_back(provider);
   const auto source = options.status_source;
+  const auto navigation = source ? source->navigation : nullptr;
+  Lifecycle([navigation, editor, focus = options.focus] {
+    if (navigation) {
+      navigation->line = editor.GetCursorPosition().value_or(ce::TextPosition{}).line;
+      navigation->jump = [editor, focus](std::size_t line) {
+        editor.SetCursorPosition({line, 0});
+        editor.ScrollToLine(line);
+        focus.RequestFocus();
+      };
+    }
+    return [navigation] { if (navigation) navigation->jump = {}; };
+  }, navigation, editor, options.focus);
   Lifecycle([=] {
     auto read = std::make_shared<EditorStatusSource::Read>([=] {
       const auto position = cursor.Get();
@@ -454,7 +466,10 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
           if (const auto document = editor.GetDocument()) options.changed(document->CreateSnapshot());
           ++revision;
         })
-        .On<ce::EditorEvents::CursorChanged>([cursor](const ce::CursorChangedEvent& event) { cursor = event.cursor_position; })
+        .On<ce::EditorEvents::CursorChanged>([cursor, navigation](const ce::CursorChangedEvent& event) {
+          cursor = event.cursor_position;
+          if (navigation && navigation->line.Get() != event.cursor_position.line) navigation->line = event.cursor_position.line;
+        })
         .With(options.focus, Grow(), Enabled(options.available),
               Semantics{.role = SemanticRole::TextField, .label = l10n::document_editor,
                         // Match CodeEditor's full-text accessibility limit. For large documents

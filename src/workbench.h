@@ -7,6 +7,7 @@
 
 #include "document_content.h"
 #include "status_bar.h"
+#include "source_outline.h"
 namespace folio {
 
 class WorkspaceStore;
@@ -21,15 +22,36 @@ struct FindPanelState {
   bool operator==(const FindPanelState&) const = default;
 };
 
+struct SourceNavigation {
+  huxerui::State<std::size_t> line{0};
+  huxerui::State<std::optional<bool>> expanded{std::nullopt};
+  huxerui::State<Outline> index{Outline{}};
+  std::weak_ptr<const TextSnapshot> indexed;
+  std::string language;
+  huxerui::WorkerSequence worker;
+  std::function<void(std::size_t)> jump;
+};
+
+struct PathSegment {
+  std::string label;
+  std::function<void()> activate;
+};
+
+huxerui::View SourceOutline(std::shared_ptr<SourceNavigation> navigation);
+void UseSourceOutline(std::shared_ptr<SourceNavigation> navigation, TextSnapshot::Ptr snapshot, std::string language);
+huxerui::View SourceTrail(std::shared_ptr<SourceNavigation> navigation, std::vector<PathSegment> path);
+
 // Each tab supplies its own actions and status to the surrounding workbench.
 struct EditorStatusSource {
+  std::shared_ptr<SourceNavigation> navigation = std::make_shared<SourceNavigation>();
   using Tools = std::function<huxerui::View()>;
   huxerui::State<std::shared_ptr<Tools>> tools{std::shared_ptr<Tools>{}};
   using Read = std::function<std::vector<StatusBarEntry>()>;
   huxerui::State<std::shared_ptr<Read>> reader{std::shared_ptr<Read>{}};
 };
 
-huxerui::View WindowStatusBar(std::shared_ptr<EditorStatusSource> source, std::string message = {});
+huxerui::View WindowStatusBar(std::shared_ptr<EditorStatusSource> source, std::string message = {},
+                               huxerui::View trail = {});
 
 struct SourceEditorOptions {
   huxerui::codeeditor::Document document;
