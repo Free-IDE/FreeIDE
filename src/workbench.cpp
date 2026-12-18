@@ -2,6 +2,9 @@
 #include "document_content.h"
 #include "workbench.h"
 #include "workbench_metrics.h"
+#include "top_bar.h"
+#include "../plugin-sdk/freeide_top_bar.h"
+#include <cmath>
 #include "source_save.h"
 
 #include <algorithm>
@@ -907,7 +910,7 @@ void AppendPluginCommands(std::vector<PaletteAction>& commands, const WorkbenchA
                         translated ? info.title : info.title_zh, enabled, execute,
                         [plugins, settings = actions.folio->settings, id = info.id] {
                           return plugins->ShortcutFor(id, *settings->Bindings());
-                        }});
+                        }, chinese && !info.menu_zh.empty() ? info.menu_zh : info.menu, info.icon});
   }
 }
 #endif
@@ -937,7 +940,8 @@ std::vector<PaletteAction> FileActions(const WorkbenchActions& actions, const Fo
   std::vector<PaletteAction> commands;
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
   AppendPluginCommands(commands, actions, origin, available, project, path);
-  if (origin == CommandOrigin::FileMenu && actions.application.SupportsMultipleWindows()) return commands;
+  if (origin == CommandOrigin::TopMenu || origin == CommandOrigin::TopButton ||
+      (origin == CommandOrigin::FileMenu && actions.application.SupportsMultipleWindows())) return commands;
 #endif
   for (const auto& panel : plugins->SidePanels()) {
     if (!panel.file_command || (actions.modal_sidebar && panel.side != freeide::plugins::SidePanelSide::Bottom)) continue;
@@ -999,10 +1003,12 @@ std::vector<PaletteAction> PreviewActions(const WorkbenchActions& actions, const
 std::vector<PaletteAction> DocumentActions(const WorkbenchActions& actions, const Tab& tab, CommandOrigin origin) {
   auto commands = TabFileActions(actions, tab, origin);
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
-  if (origin == CommandOrigin::Palette || origin == CommandOrigin::FileMenu) {
+  if (origin == CommandOrigin::Palette || origin == CommandOrigin::FileMenu ||
+      origin == CommandOrigin::TopMenu || origin == CommandOrigin::TopButton) {
     AppendPluginCommands(commands, actions, origin, [] { return true; });
   }
-  if (origin == CommandOrigin::FileMenu && actions.application.SupportsMultipleWindows()) return commands;
+  if (origin == CommandOrigin::TopMenu || origin == CommandOrigin::TopButton ||
+      (origin == CommandOrigin::FileMenu && actions.application.SupportsMultipleWindows())) return commands;
   auto previews = PreviewActions(actions, tab, origin != CommandOrigin::Tab);
   commands.insert(commands.end(), std::make_move_iterator(previews.begin()), std::make_move_iterator(previews.end()));
 #endif
@@ -3973,11 +3979,21 @@ freeide::plugins::ProjectContext ActiveProject(const Workspace& workspace) {
 View WorkbenchRailButton(const ImageResource& icon, StringVariant label, std::string id,
                          bool selected, std::function<void()> activate) {
   const auto& theme = UseTheme();
-  const float size = UseApplication().SupportsMultipleWindows() ? desktop::rail_button : 36.0F;
-  return IconButton(icon, label).OnClick(std::move(activate))
-      .With(Frame{.width = size, .height = size}, CornerRadius(theme.shapes.small), Tooltip(label),
+  const bool desktop = UseApplication().SupportsMultipleWindows();
+  const float size = desktop ? desktop::rail_button : 36.0F;
+  const float layer = desktop ? desktop::button - 2.0F : 30.0F;
+  auto style = UseEnvironment<IconButtonStyle>();
+  style.icon_size = desktop ? desktop::icon : style.icon_size;
+  style.minimum_interactive_size = layer;
+  style.state_layer_size = layer;
+  style.corner_radius = 5.0F;
+  auto button = IconButton(icon, label).OnClick(std::move(activate))
+      .With(Frame{.width = layer, .height = layer}, CornerRadius(style.corner_radius), Tooltip(label),
             Background(selected ? theme.colors.primary_container : Color::Transparent()),
             Semantics{.identifier = std::move(id), .selected = selected, .expanded = selected});
+  return Row{ProvideEnvironment(style, std::move(button))}
+      .With(Frame{.width = size, .height = size}, MainAlign(MainAxisAlignment::Center),
+            CrossAlign(CrossAxisAlignment::Center));
 }
 
 #ifdef FREEIDE_HAS_BUILTIN_TERMINAL
@@ -4289,6 +4305,120 @@ View DocumentSwitcher(DialogContext context, WorkbenchActions actions) {
     theme, 360.0F);
 }
 
+struct TopMenuGroup {
+  std::string label;
+  std::vector<MenuEntry> entries;
+  float width;
+};
+
+[[huxerui::composable]]
+View TopMenuButton(TopMenuGroup group) {
+  const auto anchor = UseViewHandle();
+  const auto menu = UseMenu();
+  const auto& theme = UseTheme();
+  return ClickableRow(Row{Text(group.label, TextRole::Label).LineLimit(1)}
+      .With(Frame{.width = group.width, .height = desktop::button},
+            MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center)),
+      theme, {.role = SemanticRole::Button, .label = group.label},
+      [menu, anchor, group] { menu.Show(anchor, group.entries); }).With(anchor);
+}
+
+const ImageResource& TopIcon(std::string_view name) {
+  if (name == "run") return app::images::run;
+  if (name == "preview") return app::images::preview;
+  if (name == "compare") return app::images::compare;
+  if (name == "settings") return app::images::settings;
+  return app::images::code_block;
+}
+
+[[huxerui::composable]]
+View DesktopCommands(WorkbenchActions actions, bool sidebar_toggle, std::function<void()> edit) {
+  const auto& theme = UseTheme();
+  const auto menu = UseMenu();
+  const auto overflow = UseViewHandle();
+  auto& measurer = UseTextMeasurer();
+  const auto font = Font::FromFamily(theme.typography.family, theme.typography.body_medium);
+  auto width = [&](const std::string& text) {
+    return std::ceil(measurer.MeasureText(text, TextStyle{font, theme.colors.on_surface},
+        std::numeric_limits<float>::infinity(), {.wrap = TextWrap::NoWrap}).size.width) + 18.0F;
+  };
+  const auto label = UseString(l10n::toolbar_edit);
+  std::vector<TopMenuGroup> groups;
+  std::vector<PaletteAction> buttons;
+  auto add_menu = [&](const PaletteAction& action) {
+    auto found = std::ranges::find(groups, action.menu, &TopMenuGroup::label);
+    if (found == groups.end()) {
+      groups.push_back({action.menu, {}, width(action.menu)});
+      found = groups.end() - 1;
+    }
+    found->entries.emplace_back(MenuItem(action.label, action.execute).Enabled(action.enabled()));
+  };
+  const auto bundled = UseEnvironment<freeide::plugins::TopBar>();
+  if (bundled.commands) {
+    for (const auto& command : *bundled.commands) {
+      if (!command.execute || command.id.empty() || command.label.empty()) continue;
+      auto enabled = [actions, check = command.enabled] {
+        return actions.window.IsOpen() && actions.Available() && (!check || check());
+      };
+      PaletteAction action{command.id, command.label, {}, enabled,
+          [enabled, invoke = command.execute] { if (enabled()) invoke(); }, {}, command.menu, command.icon};
+      if (!command.menu.empty()) add_menu(action);
+      if (!command.icon.empty()) buttons.push_back(std::move(action));
+    }
+  }
+#ifdef FREEIDE_HAS_DESKTOP_PLUGINS
+  const auto active = actions.workspace->Selected();
+  for (const auto& action : DocumentActions(actions, active, CommandOrigin::TopMenu)) add_menu(action);
+  for (auto action : DocumentActions(actions, active, CommandOrigin::TopButton)) buttons.push_back(std::move(action));
+  for (auto preview : PreviewActions(actions, active, true)) {
+    preview.icon = "preview";
+    buttons.push_back(std::move(preview));
+  }
+#endif
+  constexpr float step = desktop::button + 3.0F;
+  const auto edit_width = width(label);
+  const auto title_width = width(FREEIDE_APP_NAME);
+  // Reserve the caption buttons, insets, and a draggable region on the title bar.
+  const float available = actions.window.ClientSize().width - 170.0F - (sidebar_toggle ? step : 0.0F);
+  const bool brand = available >= title_width + edit_width + 2 * step;
+  const auto budget = available - edit_width - 3.0F - (brand ? title_width + 3.0F : 0.0F);
+  std::vector<float> widths;
+  for (const auto& group : groups) widths.push_back(group.width + 3.0F);
+  const auto fit = FitTopBar(budget, widths, buttons.size(), step);
+  std::vector<View> controls;
+  if (brand) controls.push_back(Text(FREEIDE_APP_NAME, TextRole::Label)
+      .With(Frame{.width = title_width}, Foreground(theme.colors.on_surface_variant)));
+  controls.push_back(ClickableRow(Row{Text(label, TextRole::Label).LineLimit(1)}
+      .With(Frame{.width = edit_width, .height = desktop::button}, MainAlign(MainAxisAlignment::Center),
+            CrossAlign(CrossAxisAlignment::Center)), theme, {.role = SemanticRole::Button, .label = label}, edit)
+      .With(actions.file_menu_focus, Enabled(!actions.workspace->closing.Get())).Key("file-menu"));
+  std::vector<MenuEntry> hidden;
+  for (std::size_t i = 0; i < groups.size(); ++i) {
+    const auto& group = groups[i];
+    if (i < fit.menus) controls.push_back(TopMenuButton(group).Key("top-menu-" + group.label));
+    else hidden.emplace_back(MenuItem(group.label, group.entries));
+  }
+  controls.push_back(Spacer().With(Grow()));
+  for (std::size_t i = 0; i < buttons.size(); ++i) {
+    const auto& action = buttons[i];
+    const auto& icon = TopIcon(action.icon);
+    if (i < fit.buttons) {
+      controls.push_back(IconButton(icon, action.label).OnClick(action.execute)
+          .With(Frame{.width = desktop::button, .height = desktop::button},
+                Tooltip(action.label), Enabled(action.enabled())).Key("top-button-" + action.id));
+    } else {
+      hidden.emplace_back(MenuItem(icon, action.label, action.execute).Enabled(action.enabled()));
+    }
+  }
+  if (!hidden.empty()) {
+    controls.push_back(IconButton(app::images::more, l10n::toolbar_more)
+        .OnClick([menu, overflow, hidden] { menu.Show(overflow, hidden); })
+        .With(overflow, Frame{.width = desktop::button, .height = desktop::button},
+              Tooltip(l10n::toolbar_more)).Key("top-more"));
+  }
+  return Row(std::move(controls)).With(Grow(), Spacing(3.0F), CrossAlign(CrossAxisAlignment::Center));
+}
+
 [[huxerui::composable]]
 View WorkbenchBar(WorkbenchActions actions, bool desktop) {
   const auto& theme = UseTheme();
@@ -4298,20 +4428,12 @@ View WorkbenchBar(WorkbenchActions actions, bool desktop) {
   const bool available = actions.Available();
   const bool document_actions = available && active && !active->unresolved.Get() && !active->Busy();
   const auto viewport = UseViewportClass();
-  const bool narrow_desktop = desktop && viewport == ViewportClass::Compact;
   const bool compact_mobile = !desktop && viewport == ViewportClass::Compact;
   const float control_size = desktop ? desktop::button : 44.0F;
   const auto icon_frame = Frame{.min_width = control_size, .min_height = control_size};
   const auto& colors = theme.colors;
   View title;
-  if (desktop) {
-    title = Row {
-      EllipsizedLabel(FREEIDE_APP_NAME, colors.on_surface).With(Grow()),
-      IconButton(app::images::plus, l10n::new_document).OnClick([actions] {
-        actions.Execute(FolioCommand::NewDocument);
-      }).With(icon_frame, Tooltip(l10n::new_document), Enabled(actions.CanExecute(FolioCommand::NewDocument))),
-    }.With(Grow(), CrossAlign(CrossAxisAlignment::Center));
-  } else if (active) {
+  if (!desktop && active) {
     const auto name = active->Name();
     const bool dirty = active->Dirty();
     const auto font = Font::FromFamily(theme.typography.family, theme.typography.body_large)
@@ -4339,7 +4461,7 @@ View WorkbenchBar(WorkbenchActions actions, bool desktop) {
     title = Spacer().With(Grow());
   }
   const auto menu = [actions, file_menu, active, available, document_actions,
-                     desktop, narrow_desktop] {
+                     desktop] {
     const auto target = CaptureTarget(*actions.workspace);
     const auto item = [&actions, &target](StringVariant label, FolioCommand command) {
       return MenuItem(label, [actions, command, target] { actions.Execute(command, target); })
@@ -4347,9 +4469,13 @@ View WorkbenchBar(WorkbenchActions actions, bool desktop) {
     };
     std::vector<MenuEntry> entries{
         item(l10n::new_document, FolioCommand::NewDocument),
-        item(l10n::open_file_menu, FolioCommand::OpenFile),
     };
+    if (desktop) {
+      entries.emplace_back(item(l10n::find_in_document, FolioCommand::Find));
+      entries.emplace_back(item(l10n::find_and_replace, FolioCommand::FindReplace));
+    }
     entries.insert(entries.end(), {
+        item(l10n::open_file_menu, FolioCommand::OpenFile),
         MenuItem(l10n::open_folder_menu, [actions] { actions.PickOpen(OpenKind::Folder); })
             .Enabled(available && actions.picker->CanOpenDirectories()),
         MenuItem(l10n::open_folder_read_only, [actions] {
@@ -4364,9 +4490,7 @@ View WorkbenchBar(WorkbenchActions actions, bool desktop) {
     if (!IsMobilePlatform()) {
       entries.insert(entries.begin(), {item(l10n::command_palette_menu, FolioCommand::OpenCommandPalette), MenuSection{}});
     }
-    if (narrow_desktop && active) {
-      entries.emplace_back(item(l10n::find_in_document, FolioCommand::Find));
-    }
+
 #ifdef FREEIDE_HAS_PLUGINKIT
     // Desktop panels and previews already have a tab menu. Explicit menu.file
     // contributions are independent of the presence of that tab strip.
@@ -4401,15 +4525,15 @@ View WorkbenchBar(WorkbenchActions actions, bool desktop) {
         .With(icon_frame, Tooltip(sidebar_label), Enabled(actions.CanExecute(FolioCommand::ToggleSidebar)),
               Semantics{.identifier = "show-sidebar", .expanded = sidebar_visible})
         : View{},
-    std::move(title).Key("title"),
-    active && !narrow_desktop ? IconButton(app::images::search, l10n::find_in_document)
+    desktop ? DesktopCommands(actions, actions.modal_sidebar || !sidebar_visible, menu) : std::move(title).Key("title"),
+    active && !desktop ? IconButton(app::images::search, l10n::find_in_document)
         .OnClick([actions] { actions.Execute(FolioCommand::Find); })
         .With(icon_frame, Tooltip(l10n::find_in_document), Enabled(actions.CanExecute(FolioCommand::Find)))
         .Key("find") : View{},
-    active && !narrow_desktop && !compact_mobile ? IconButton(app::images::save, l10n::save)
+    active && !desktop && !compact_mobile ? IconButton(app::images::save, l10n::save)
         .OnClick([actions] { actions.Execute(FolioCommand::Save); })
         .With(icon_frame, Tooltip(l10n::save), Enabled(actions.CanExecute(FolioCommand::Save))).Key("save") : View{},
-    IconButton(app::images::more, l10n::file_actions).OnClick(menu)
+    desktop ? View{} : IconButton(app::images::more, l10n::file_actions).OnClick(menu)
         .With(actions.file_menu_focus, icon_frame, Tooltip(l10n::file_actions), Enabled(!workspace->closing.Get()))
         .Key("file-menu"),
   };
@@ -4733,12 +4857,14 @@ View Workbench(State<WorkbenchKeyHandler> dispatch) {
           actions.DropTabAt(drag, event.window_position);
         });
   }
+  // Single-window shells may also opt into the registered command bar.
+  const bool registered_bar = static_cast<bool>(UseEnvironment<freeide::plugins::TopBar>().commands);
   if (!modal_sidebar && viewport != ViewportClass::Compact) {
-    return Column{WorkbenchBar(actions, false), WorkbenchPanes(actions, false, viewport), std::move(footer)}
+    return Column{WorkbenchBar(actions, registered_bar), WorkbenchPanes(actions, false, viewport), std::move(footer)}
         .With(SafeAreaPadding(), CrossAlign(CrossAxisAlignment::Stretch), Background(theme.colors.background));
   }
   const auto content = Column {
-    WorkbenchBar(actions, false),
+    WorkbenchBar(actions, registered_bar),
     WorkbenchPanes(actions, false, viewport),
     std::move(footer),
   }.With(CrossAlign(CrossAxisAlignment::Stretch)).Key("workspace-content");

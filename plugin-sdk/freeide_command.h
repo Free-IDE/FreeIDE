@@ -7,7 +7,7 @@
 
 namespace freeide::plugins {
 
-enum class CommandOrigin { Palette, FileMenu, Tree, Tab };
+enum class CommandOrigin { Palette, FileMenu, Tree, Tab, TopMenu, TopButton };
 enum class CommandOutcome { Completed, Cancelled, Unavailable, Failed };
 
 // Borrowed for Execute only. For a window command project and relative_path

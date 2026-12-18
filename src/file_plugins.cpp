@@ -110,14 +110,28 @@ PluginCommandInfo ReadCommand(const hpk::ExtensionInfo& extension) {
   }
   PluginCommandInfo info{extension.PluginId() + ':' + id, title, title_zh, target == "file", {}};
   const auto& slots = metadata.at("placements");
-  if (!slots.is_array() || slots.empty() || slots.size() > 4) {
-    throw std::invalid_argument("Declare one to four command placements.");
+  if (!slots.is_array() || slots.empty() || slots.size() > 6) {
+    throw std::invalid_argument("Declare one to six command placements.");
   }
   for (const auto& slot : slots) {
     CommandOrigin origin;
     if (slot == "palette") origin = CommandOrigin::Palette;
     else if (slot == "menu.file") origin = CommandOrigin::FileMenu;
-    else if (info.requires_file && slot == "tree.context") origin = CommandOrigin::Tree;
+    else if (slot == "top.menu") {
+      origin = CommandOrigin::TopMenu;
+      info.menu = metadata.value("menu", std::string{});
+      info.menu_zh = metadata.value("menuZh", std::string{});
+      if (!IsMetadataText(info.menu, 64) || (metadata.contains("menuZh") && !IsMetadataText(info.menu_zh, 64))) {
+        throw std::invalid_argument("A top menu needs a single-line menu name of 1 to 64 bytes.");
+      }
+    } else if (slot == "top.button") {
+      origin = CommandOrigin::TopButton;
+      info.icon = metadata.value("icon", std::string{});
+      if (info.icon != "run" && info.icon != "preview" && info.icon != "code" &&
+          info.icon != "compare" && info.icon != "settings") {
+        throw std::invalid_argument("Unsupported title bar icon: " + id);
+      }
+    } else if (info.requires_file && slot == "tree.context") origin = CommandOrigin::Tree;
     else if (info.requires_file && slot == "tab.context") origin = CommandOrigin::Tab;
     else throw std::invalid_argument("Unsupported command placement for this target.");
     if (std::ranges::find(info.placements, origin) != info.placements.end()) {

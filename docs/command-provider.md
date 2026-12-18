@@ -26,12 +26,14 @@
 - `id` 在同一个包的命令中唯一，长度 1 至 128 字节，以小写英文字母或数字开头，其余还可使用点、下划线和短横线。宿主生成 `包名:本地ID`，不要在本地 ID 中重复写包名。
 - `title` 必填，`titleZh` 可选；两者均为单行非空文本，最多 128 个 UTF-8 字节。中文环境缺少译名时使用 `title`。
 - 每条命令声明必须在 `HPK_EXPORT_PLUGIN` 中按清单顺序提供一个 `BindExtension<CommandProvider, 实现类>(Commands)` 工厂项。多个命令可复用同一实现，但不能省略对应工厂项。
-- `placements` 是 1 至 4 个不重复的入口名。多个入口指向同一条命令，不要按入口重复声明同一 ID。未知位置、重复位置及不匹配的目标会在包校验时拒绝。
+- `placements` 是 1 至 6 个不重复的入口名。多个入口指向同一条命令，不要按入口重复声明同一 ID。未知位置、重复位置及不匹配的目标会在包校验时拒绝。
 
 | 入口 | `CommandOrigin` | 目标 |
 |---|---|---|
 | `palette` | `Palette` | 原窗口或打开命令面板时的活动项目文件 |
 | `menu.file` | `FileMenu` | 原窗口或菜单打开时的活动项目文件 |
+| `top.menu` | `TopMenu` | 桌面左侧的文字菜单，使用 `menu` 和可选的 `menuZh` 分组 |
+| `top.button` | `TopButton` | 桌面右侧的图标按钮，使用 `icon` 指定图标 |
 | `tree.context` | `Tree` | 仅 `file`，使用实际命中的文件行，无需先打开文件 |
 | `tab.context` | `Tab` | 仅 `file`，使用右键点击的桌面标签，不要求它已被选中 |
 
@@ -39,6 +41,28 @@
 `target: file` 仅适用于挂载项目下有有效相对路径的文件。未命名草稿、未解析的恢复记录以及无法确认所属项目的独立文件不匹配。
 `request.window_id` 是本次窗口身份；`request.project` 描述所属根，`relative_path` 用 `/` 分隔。
 没有本地路径时不可自行拼接路径。文件命令收到的是文件上下文，不是最新的编辑器文本、写权限或永久授权。
+
+## 桌面顶部注册
+
+`menu.file` 继续在「编辑」内显示。下面的命令同时在「工具」和右侧注册，菜单组名最多 64 个 UTF-8 字节。相同显示名称合并为一组。图标可选 `run`、`preview`、`code`、`compare` 或 `settings`。窗口变窄时，隐藏的菜单组与按钮进入「更多」，调用来源和目标保持一致。
+
+```json
+{
+  "point": "freeide.commands",
+  "metadata": {
+    "id": "preview",
+    "title": "Preview",
+    "titleZh": "预览",
+    "target": "file",
+    "placements": ["top.menu", "top.button"],
+    "menu": "Tools",
+    "menuZh": "工具",
+    "icon": "preview"
+  }
+}
+```
+
+动态包需要启用 PluginKit 的桌面宿主。内置插件可通过 `plugin-sdk/freeide_top_bar.h` 在工作台上层使用 `ProvideEnvironment(TopBar{commands}, App())`，传入当前窗口的不可变 `TopCommand` 列表。每个命令使用唯一 ID，提供菜单名或图标名以及执行回调。更新列表时换用新的共享指针。`run` 和 `preview` 只选择图标，实际行为由注册的回调提供。
 
 ## 执行与回收
 

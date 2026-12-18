@@ -61,6 +61,7 @@ struct PluginCommandInfo {
   bool requires_file;
   std::vector<freeide::plugins::CommandOrigin> placements;
   std::optional<KeyCombination> shortcut;
+  std::string menu, menu_zh, icon;
 };
 
 // Rebuild from the enabled catalog. A suggestion never replaces a host binding

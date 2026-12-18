@@ -24,6 +24,7 @@ struct PaletteAction {
   std::function<bool()> enabled;
   std::function<void()> execute;
   std::function<std::optional<KeyCombination>()> shortcut;
+  std::string menu, icon;
 };
 
 /// Supplies the active workbench's command state and the focus policy for this invocation.

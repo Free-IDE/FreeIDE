@@ -126,6 +126,7 @@ add_custom_target(FreeIDE-plugin-sdk
         "${freeide_pluginkit_SOURCE_DIR}/cmake/PluginKitHostTool.cmake"
         "${CMAKE_CURRENT_LIST_DIR}/freeide_contract_identity.h"
         "${CMAKE_CURRENT_LIST_DIR}/freeide_command.h"
+        "${CMAKE_CURRENT_LIST_DIR}/freeide_top_bar.h"
         "${CMAKE_CURRENT_LIST_DIR}/freeide_editor.h"
         "${CMAKE_CURRENT_LIST_DIR}/freeide_editor_provider.h"
         "${CMAKE_CURRENT_LIST_DIR}/freeide_status_bar.h"

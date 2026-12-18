@@ -18,6 +18,7 @@
 #include "../src/source_save.h"
 #include "../src/web_url.h"
 #include "../src/workbench.h"
+#include "../plugin-sdk/freeide_top_bar.h"
 #include "../src/workspace_store.h"
 #include "folio_test_resources.h"
 
@@ -691,6 +692,42 @@ void FileTreeHorizontalScroll(const File& directory, const char* package_path) {
   }
 }
 
+View TopBarFixture() {
+  return ProvideEnvironment(*UseService<freeide::plugins::TopBar>(), App());
+}
+
+void TopBarFlow(const char* package_path) {
+  using namespace freeide::plugins;
+  int last = -1;
+  auto commands = std::make_shared<std::vector<TopCommand>>();
+  for (int i = 0; i < 12; ++i) {
+    commands->push_back({"sample." + std::to_string(i), "Execute " + std::to_string(i),
+                         "Tools " + std::to_string(i / 3), i % 2 ? "run" : "preview", [&, i] { last = i; }});
+  }
+  const Application app(TopBarFixture,
+                        {.show_debug_overlay = false, .application_hooks = {folio::InstallFolio,
+                            [commands](ApplicationContext& context) {
+                              context.Provide(std::make_shared<TopBar>(TopBar{commands}));
+                            }},
+                         .window_hooks = {folio::InstallWorkbench}});
+  UiTest ui(app, {.viewport = {1200, 640}, .resource_provider = std::make_shared<PackageResources>(package_path)});
+  Check(ui.Find(UiSelector::Key("file-menu")).Exists() && !ui.Find(UiSelector::Key("top-more")).Exists(),
+        "The wide title bar fits all menu groups and actions");
+  ui.Find(UiSelector::Key("top-button-sample.11")).Tap();
+  Check(last == 11, "Toolbar dispatches the registered command");
+  ui.Find(UiSelector::Key("top-menu-Tools 0")).Tap();
+  ui.Find(UiSelector::Text("Execute 0")).Tap();
+  Check(last == 0, "Grouped actions run from the menu");
+  ui.SetWindowMetrics({.viewport = {360, 640}});
+  ui.Pump();
+  ui.Find(UiSelector::Key("top-more")).Tap();
+  ui.Find(UiSelector::Text("Execute 11")).Tap();
+  Check(last == 11, "Overflow retains the hidden action and its callback");
+  ui.SetWindowMetrics({.viewport = {1200, 640}});
+  ui.Pump();
+  Check(!ui.Find(UiSelector::Key("top-more")).Exists(), "Widening restores the visible actions");
+}
+
 void SourceEditorFlow(const char* package_path) {
   const Application app(App, {.show_debug_overlay = false, .application_hooks = {folio::InstallFolio},
                               .window_hooks = {folio::InstallWorkbench}});
@@ -953,6 +990,7 @@ int main(int argc, char** argv) {
     WorkspaceRestoreFlow(directory.Child("flow"), argv[1]);
     ExternalHistoryFlow(directory.Child("external-history"), argv[1]);
     FileTreeHorizontalScroll(directory.Child("deep-tree"), argv[1]);
+    TopBarFlow(argv[1]);
     SourceEditorFlow(argv[1]);
     FindReplaceFlow(argv[1], {360, 640});
     FindReplaceFlow(argv[1], {880, 640});
