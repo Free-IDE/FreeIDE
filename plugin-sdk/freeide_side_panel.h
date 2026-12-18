@@ -2,11 +2,24 @@
 
 #include "freeide_contract_identity.h"
 #include <huxerui/view.h>
+#include <functional>
+#include <memory>
+#include <string>
 
 namespace freeide::plugins {
 
 /// The preferred side of the FreeIDE workbench.
 enum class SidePanelSide { Left = 0, Right = 1, Bottom = 2 };
+
+/// Optional window service. Invoke on the UI thread with two UTF-8 snapshots.
+/// The host owns the read-only comparison and never writes either snapshot.
+struct DiffViewer {
+    using Open = std::function<void(std::string filename, std::string title,
+                                    std::string original, std::string modified)>;
+    std::shared_ptr<const Open> open;
+    static DiffViewer Default() { return {}; }
+    bool operator==(const DiffViewer&) const = default;
+};
 
 class SidePanel {
 public:

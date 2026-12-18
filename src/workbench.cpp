@@ -4044,6 +4044,13 @@ struct MountedSidePanel {
 View PluginSidePanel(std::shared_ptr<FilePlugins> plugins, SidePanelInfo panel,
                      freeide::plugins::ProjectContext project, freeide::plugins::PanelFileContext file,
                      std::function<void()> close) {
+  using freeide::plugins::DiffViewer;
+  const auto dialog = UseDialog();
+  const auto viewer = UseState(DiffViewer{std::make_shared<const DiffViewer::Open>(
+      [dialog](std::string filename, std::string title, std::string before, std::string after) {
+        dialog.Show(ComparisonDialog, std::move(title), std::string(SourceLanguageFor(filename)),
+                    std::make_shared<const std::string>(std::move(before)), ce::Document(std::move(after)));
+      })});
   const auto mounted = UseState(std::shared_ptr<MountedSidePanel>{});
   const auto error = UseState(std::string{});
   const auto& colors = UseTheme().colors;
@@ -4065,11 +4072,13 @@ View PluginSidePanel(std::shared_ptr<FilePlugins> plugins, SidePanelInfo panel,
           IconButton(app::images::close, l10n::close).OnClick(close)}
           .With(Padding(EdgeInsets::Symmetric(8.0F, 2.0F)), CrossAlign(CrossAxisAlignment::Center)),
       Divider(),
-      ProjectPanelBody(std::move(project), body, std::move(file)),
+      ProjectPanelBody(std::move(project), Scope([viewer, body] { return ProvideEnvironment(viewer.Get(), body); }),
+                       std::move(file)),
   }.With(Background(colors.surface_container_low), CrossAlign(CrossAxisAlignment::Stretch));
 }
 
 const ImageResource& SidePanelIcon(std::string_view icon) {
+  if (icon == "git") return app::images::git_branch;
   if (icon == "outline") return app::images::heading;
   if (icon == "search") return app::images::search;
   if (icon == "folder") return app::images::folder;

@@ -228,6 +228,42 @@ View WindowStatusBar(std::shared_ptr<EditorStatusSource> source, std::string mes
 }
 
 [[huxerui::composable]]
+View ComparisonDialog(DialogContext context, std::string title, std::string language,
+                      std::shared_ptr<const std::string> original, ce::Document modified) {
+  const auto editor = ce::UseCodeEditor();
+  const auto& theme = UseTheme();
+  const auto& prefs = UseService<SettingsStore>()->Get().editor;
+  const auto provider = UseState(std::shared_ptr<SourceHighlighter>{});
+  Lifecycle([provider, language] {
+    if (!language.empty() && language != "text") provider = std::make_shared<SourceHighlighter>(language, nullptr);
+  }, language);
+  const auto changes = UseState(false);
+  ce::EditorOptions options;
+  options.document = modified;
+  options.settings.read_only = true;
+  options.settings.editor_text_size = static_cast<float>(prefs.text_size);
+  options.settings.font_family = CodeFontFamily(prefs);
+  options.theme = ce::EditorTheme::FromThemeSpec(theme);
+  ConfigureSyntaxColors(*options.theme);
+  if (provider.Get()) options.decoration_providers.push_back(provider.Get());
+  return ScrollableDialogPanel(
+      Row{
+        Text(title, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow(), Tooltip(title)),
+        IconButton(app::images::chevron_up, l10n::previous_change)
+            .OnClick([editor] { editor.GoToPreviousDiffHunk(); }).With(Enabled(changes.Get())),
+        IconButton(app::images::chevron_down, l10n::next_change)
+            .OnClick([editor] { editor.GoToNextDiffHunk(); }).With(Enabled(changes.Get())),
+        IconButton(app::images::close, l10n::close).OnClick([context] { context.Dismiss(); }),
+      }.With(CrossAlign(CrossAxisAlignment::Center)),
+      ce::CodeEditor(editor, std::move(options))
+          .On<ce::EditorEvents::DocumentLoaded>([editor, original] { editor.SetDiffOriginal(*original); })
+          .On<ce::EditorEvents::DiffUpdated>([changes](const ce::DiffUpdatedEvent& event) {
+            changes = !event.result.hunks.empty();
+          }).With(Frame{.height = 640.0F}, ClipChildren()).Key("plugin-comparison"),
+      {}, theme, 1120.0F).With(Padding(12.0F), Spacing(6.0F));
+}
+
+[[huxerui::composable]]
 View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) {
   const auto find_focus = UseViewHandle();
   const auto query = UseState(TextEditingValue{});
