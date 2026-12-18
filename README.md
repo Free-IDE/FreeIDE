@@ -12,7 +12,25 @@ In **Settings → Syntax rules**, choose **Load template**, edit the SweetLine J
 
 ## Build and run
 
-The `FreeIDE` CMake target in this directory builds the app with HuxerUI 0.5.5. Run `git submodule update --init --recursive` from the repository root to initialize the pinned Lib-CodeEditor dependency.
+The `FreeIDE` CMake target in this directory builds the app with HuxerUI 0.8.0. Run `git submodule update --init --recursive` from the repository root to initialize the pinned Lib-CodeEditor dependency.
+
+### Linux development
+
+On Ubuntu 24.04 (ARM64 or x86-64), install the native tools and libraries, then extract the matching [HuxerUI 0.8.0 SDK](https://github.com/HuxerUI/HuxerUI/releases/tag/v0.8.0). Set `HUXERUI_HOME` to the directory containing `bin`, `include` and `lib`. The first configure needs network access for the pinned dependencies.
+
+```sh
+sudo apt-get update
+sudo apt-get install build-essential cmake ninja-build pkg-config git libgtk-4-dev \
+  libepoxy-dev libsoup-3.0-dev libpango1.0-dev libfontconfig-dev libssl-dev libgles2
+export HUXERUI_HOME="$HOME/.local/share/HuxerUI"
+"$HUXERUI_HOME/bin/huxerui" doctor linux --operation build
+cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DFREEIDE_BUILD_TESTS=ON
+cmake --build build/linux --parallel 2
+ctest --test-dir build/linux --output-on-failure
+```
+
+Use `xvfb-run -a ctest --test-dir build/linux --output-on-failure` with Xvfb and xauth on a headless machine.
+
 
 Run these commands from this directory. The Android example selects Java 17 on macOS.
 
@@ -29,7 +47,7 @@ Copy this directory as the app source root, keeping its platform directories, re
 | --- | --- | --- | --- |
 | Lib-CodeEditor | `third_party/Lib-CodeEditor` submodule | `FOLIO_CODEEDITOR_SOURCE_DIR` | `FOLIO_FETCH_CODEEDITOR=ON` |
 
-A nonempty CMake cache value takes precedence over the environment variable of the same name. An explicit checkout takes precedence over fetching. Use absolute paths for external checkouts and initialize Lib-CodeEditor's submodules recursively. The pinned fetch initializes the required SweetEditor and SweetLine submodules automatically.
+A nonempty CMake cache value takes precedence over the environment variable of the same name. An explicit checkout takes precedence over fetching. Use absolute paths for external checkouts. CodeEditor now includes its editing core. CMake downloads SweetLine separately for syntax highlighting and verifies the source archive against its SHA-256 digest.
 
 For example, configure and build the extracted app on Linux with an installed HuxerUI SDK. Use the SDK's supported compiler and Linux system development dependencies, including GTK 4.14 or later.
 
@@ -47,7 +65,7 @@ FOLIO_FETCH_CODEEDITOR=ON \
   huxerui build android --sdk "$HUXERUI_HOME" --abi arm64-v8a --config release
 ```
 
-The Lib-CodeEditor fetch uses upstream commit `4e67fd0c33a927f49727f22b90b02862ddd7d3ab`, matching the repository's submodule.
+The Lib-CodeEditor fetch uses upstream commit `8aaabc3a4880b8e6b7f51c48d4a0b68b5e24c6bf`, matching the repository's submodule.
 
 ## Desktop command line
 
@@ -111,6 +129,8 @@ On desktop, open **Command palette…** from **File actions**, or press **Comman
 FreeIDE follows the system language. Its interface supports English, Simplified Chinese, Japanese, Korean, German, French, and Spanish. English is the fallback.
 
 ## Find and replace
+
+For an editable file with a saved version, choose **Compare with last save** beside Undo and Redo. The editor highlights additions, deletions and replacements inline. Use the up and down arrows to jump between changes. Saving updates the comparison baseline. **Hide changes** clears the highlights and keeps your edits.
 
 Open **Find** and expand **Find and replace**. The desktop shortcut is **Command+R** on macOS or **Ctrl+R** on Windows and Linux. On Android, **Ctrl+R** works with a physical keyboard. Use the find bar on the Web to leave the browser reload shortcut available.
 

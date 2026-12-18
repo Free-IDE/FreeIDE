@@ -5,6 +5,7 @@
 #include <huxerui/huxerui.h>
 #include <huxerui/codeeditor.h>
 
+#include "document_content.h"
 #include "status_bar.h"
 namespace folio {
 
@@ -30,6 +31,7 @@ huxerui::View WindowStatusBar(std::shared_ptr<EditorStatusSource> source, std::s
 
 struct SourceEditorOptions {
   huxerui::codeeditor::Document document;
+  TextSnapshot::Ptr saved_content;
   std::string language;
   std::string filename;
   huxerui::State<FindPanelState> find;

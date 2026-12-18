@@ -2949,6 +2949,7 @@ View CodeDocumentPage(WorkbenchActions actions, Tab tab, bool active) {
   const auto language = tab->IsReadOnly() ? std::string_view{} : SourceLanguageFor(name);
   auto source = SourceEditorPane(editor, {
       .document = *document_state.Get(),
+      .saved_content = tab->saved.Get() ? tab->saved.Get()->content : nullptr,
       .language = language.empty() ? "text" : std::string(language),
       .filename = tab->IsReadOnly() ? std::string{} : name,
       .find = tab->find,

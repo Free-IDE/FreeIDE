@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-version=0.5.5
+version=0.8.0
 xlings install "xim:huxerui@$version" --yes --agent --use
 actual=$(huxerui --version)
 actual=${actual%$'\r'}

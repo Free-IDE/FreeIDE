@@ -1,10 +1,9 @@
 diff --git a/include/huxerui/codeeditor/controller.h b/include/huxerui/codeeditor/controller.h
-index 7352eee..8e7b737 100644
 --- a/include/huxerui/codeeditor/controller.h
 +++ b/include/huxerui/codeeditor/controller.h
-@@ -50,6 +50,13 @@ class EditorController {
+@@ -50,6 +50,13 @@
    /// @return An empty value outside the mounted session.
-   [[nodiscard]] std::optional<EditorSettingsHandle> GetSettings() const;
+   std::optional<EditorSettingsHandle> GetSettings() const;
  
 +  /// @brief Reports whether a native text composition is active; false outside the mounted session.
 +  [[nodiscard]] bool IsComposing() const;
@@ -17,10 +16,19 @@ index 7352eee..8e7b737 100644
    /// @param key_map Bindings to install for subsequent key input.
    bool SetKeyMap(EditorKeyMap key_map) const;
 diff --git a/include/huxerui/codeeditor/model.h b/include/huxerui/codeeditor/model.h
-index d431760..69c90a0 100644
 --- a/include/huxerui/codeeditor/model.h
 +++ b/include/huxerui/codeeditor/model.h
-@@ -213,6 +213,11 @@ struct EditorSettings {
+@@ -174,6 +174,9 @@
+   friend class Document;
+   friend struct detail::DocumentAccess;
+ };
++
++/// @brief Shape of the painted caret; does not affect text input geometry.
++enum class CaretShape { Bar, Block, Underline };
+ 
+ /// @brief Value snapshot of the editor's layout, editing, and interaction settings.
+ struct EditorSettings {
+@@ -214,6 +217,11 @@
    bool backspace_unindent = true;
    /// Whether document editing and platform text input are disabled.
    bool read_only = false;
@@ -32,11 +40,19 @@ index d431760..69c90a0 100644
    /// Positive default tab width in columns. Language rules may override it.
    std::uint32_t tab_size = 4;
    /// Whether indentation uses spaces by default. Language rules may override it.
+@@ -229,6 +237,8 @@
+   std::int64_t decoration_scroll_refresh_min_interval_ms = 16;
+   /// Extra decoration analysis range on each side, measured in visible line counts.
+   float decoration_overscan_viewport_multiplier = 1.5F;
++  /// Visual caret shape. Block and Underline use the rendered text cell width.
++  CaretShape caret_shape = CaretShape::Bar;
+ 
+   bool operator==(const EditorSettings&) const = default;
+ 
 diff --git a/src/codeeditor/codeeditor.cpp b/src/codeeditor/codeeditor.cpp
-index ea397cd..3bd5d61 100644
 --- a/src/codeeditor/codeeditor.cpp
 +++ b/src/codeeditor/codeeditor.cpp
-@@ -730,6 +730,16 @@ class EditorSession : public std::enable_shared_from_this<EditorSession> {
+@@ -781,6 +781,16 @@
      const auto previous = settings_;
      settings_ = next;
      settings_.scale = core_->getViewState().scale;
@@ -53,7 +69,15 @@ index ea397cd..3bd5d61 100644
      if (initial || next.editor_text_size != previous.editor_text_size || next.font_family != previous.font_family ||
          next.line_number_margin != previous.line_number_margin) {
        UpdateFontMetrics();
-@@ -975,6 +985,22 @@ class EditorSession : public std::enable_shared_from_this<EditorSession> {
+@@ -789,6 +799,7 @@
+       Dispatch(core_->setScale(next.scale));
+       settings_.scale = core_->getViewState().scale;
+     }
++    if (next.caret_shape != previous.caret_shape) Invalidate();
+     if (initial || next.wrap_mode != previous.wrap_mode) Dispatch(core_->setWrapMode(next.wrap_mode));
+     if (initial || next.fold_arrow_mode != previous.fold_arrow_mode) Dispatch(core_->setFoldArrowMode(next.fold_arrow_mode));
+     if (initial || next.line_spacing_add != previous.line_spacing_add || next.line_spacing_mult != previous.line_spacing_mult) {
+@@ -1286,6 +1297,22 @@
    }
  
    bool HandleKey(const KeyEvent& event) {
@@ -76,7 +100,7 @@ index ea397cd..3bd5d61 100644
      UpdatePointerModifiers(ToModifiers(event.modifiers));
      if (event.type != KeyEventType::Down) return false;
  
-@@ -996,7 +1022,7 @@ class EditorSession : public std::enable_shared_from_this<EditorSession> {
+@@ -1307,7 +1334,7 @@
  
      const auto key = ToKeyEvent(event);
      auto result = core_->handleKeyEvent(key);
@@ -85,17 +109,17 @@ index ea397cd..3bd5d61 100644
          !event.modifiers.control && !event.modifiers.meta) {
        Dispatch(result);
        result = core_->handleKeyEvent({KeyCode::NONE, key.text, key.modifiers});
-@@ -1031,7 +1057,8 @@ class EditorSession : public std::enable_shared_from_this<EditorSession> {
+@@ -1342,7 +1369,8 @@
      const auto gesture = last_pointer_touch_ ? TouchGesture(event) : ToGestureEvent(event);
      const auto result = core_->handleGestureEvent(gesture);
      Dispatch(result);
--    if (last_pointer_touch_ && !settings_.read_only && result.hit_target.type == se::HitTargetType::NONE &&
+-    if (last_pointer_touch_ && !settings_.read_only && result.hit_target.type == HitTargetType::NONE &&
 +    if (last_pointer_touch_ && settings_.text_input_enabled && !settings_.read_only &&
-+        result.hit_target.type == se::HitTargetType::NONE &&
-         (result.gesture_type == se::GestureType::TAP || result.gesture_type == se::GestureType::DOUBLE_TAP)) {
++        result.hit_target.type == HitTargetType::NONE &&
+         (result.gesture_type == GestureType::TAP || result.gesture_type == GestureType::DOUBLE_TAP)) {
        show_keyboard_();
      }
-@@ -1255,6 +1282,7 @@ class EditorSession : public std::enable_shared_from_this<EditorSession> {
+@@ -1566,6 +1594,7 @@
            return editor ? editor->RangeRects(range) : std::vector<Rect>{};
          });
      input->SetCaretWidth(theme_.caret_width);
@@ -103,7 +127,81 @@ index ea397cd..3bd5d61 100644
      return input;
    }
  
-@@ -2500,6 +2528,14 @@ std::optional<EditorSettingsHandle> EditorController::GetSettings() const {
+@@ -2361,11 +2390,8 @@
+       DrawFoldMarker(paint, marker, color);
+     }
+ 
+-    const bool caret_visible = model.cursor.visible && focused_ && blink_on_;
+-    if (caret_visible) {
+-      paint.DrawRect(
+-          Rect{model.cursor.position.x, model.cursor.position.y, theme_.caret_width, model.cursor.height},
+-          theme_.cursor_color);
++    if (model.cursor.visible && focused_ && blink_on_) {
++      DrawCaret(paint, model, row_baseline, {split_x, 0.0F, width - split_x, height});
+     }
+ 
+     if constexpr (kSelectionHandlesEnabled) {
+@@ -2383,6 +2409,59 @@
+     if (model.horizontal_scrollbar.visible) {
+       DrawScrollbar(paint, model.horizontal_scrollbar, nullptr, false);
+     }
++  }
++
++  void DrawCaret(PaintContext& paint, const EditorRenderModel& model, float row_baseline, Rect content) {
++    const auto& cursor = model.cursor;
++    Rect rect{cursor.position.x, cursor.position.y, theme_.caret_width, cursor.height};
++    Color color = theme_.cursor_color;
++    if (settings_.caret_shape != CaretShape::Bar) {
++      // A wrap boundary can belong to either row; keep the core's chosen row.
++      rect.width = char_width_;
++      for (const auto& row : model.lines) {
++        if (row.kind != VisualLineKind::CONTENT ||
++            std::abs(row.line_number_position.y - row_baseline - rect.y) >= cursor.height * 0.5F) continue;
++        for (const auto& run : row.runs) {
++          const auto source_line = run.source_line == kVisualRunOwnerLine ? row.logical_line : run.source_line;
++          if (source_line != cursor.text_position.line || cursor.text_position.column < run.column ||
++              cursor.text_position.column - run.column >= run.length) continue;
++          if (run.type == VisualRunType::TAB) {
++            rect.x = run.x;
++            rect.width = run.width;
++            break;
++          }
++          if (run.type != VisualRunType::TEXT && run.type != VisualRunType::LINK &&
++              run.type != VisualRunType::WHITESPACE) continue;
++
++          // Use the same measured prefixes as the text layout, including styled
++          // and cropped runs. Measure up to the next UTF-16 grapheme boundary.
++          const auto start = UnicodeUtil::clampColumnToGraphemeBoundaryLeft(
++              run.text, cursor.text_position.column - run.column);
++          const auto end = UnicodeUtil::nextGraphemeBoundaryColumn(run.text, start);
++          const auto prefix_width = [&](std::size_t column) {
++            if (column == 0) return 0.0F;
++            if (column == run.text.size()) return run.width;
++            return text_measurer_->measureWidth(StrUtil::toUTF8(run.text.data(), column), run.style.font_style);
++          };
++          const float left = prefix_width(start);
++          const float right = prefix_width(end);
++          rect.x = run.x + left;
++          if (right > left) rect.width = right - left;
++          break;
++        }
++        break;
++      }
++      if (settings_.caret_shape == CaretShape::Underline) {
++        const float thickness = std::min(rect.height, theme_.caret_width);
++        rect.y += rect.height - thickness;
++        rect.height = thickness;
++      } else {
++        // The block overlays the text run, so keep its glyphs readable.
++        color.alpha *= 0.45F;
++      }
++    }
++    rect = rect.Intersection(content);
++    if (!rect.IsEmpty()) paint.DrawRect(rect, color);
+   }
+ 
+   void DrawSelectionHandle(PaintContext& paint, const SelectionHandle& handle) {
+@@ -2945,6 +3024,14 @@
    return state_->Invoke([this](EditorSession&) { return std::optional(EditorSettingsHandle(state_)); });
  }
  
@@ -119,10 +217,9 @@ index ea397cd..3bd5d61 100644
  
  template <class T>
 diff --git a/src/codeeditor/text_input_bridge.cpp b/src/codeeditor/text_input_bridge.cpp
-index b973011..3b92813 100644
 --- a/src/codeeditor/text_input_bridge.cpp
 +++ b/src/codeeditor/text_input_bridge.cpp
-@@ -94,7 +94,7 @@ TextInputBridge::TextInputBridge(std::shared_ptr<se::EditorCore> core, std::shar
+@@ -94,7 +94,7 @@
  
  void TextInputBridge::Detach() {
    if (!dispatch_) return;
@@ -131,7 +228,7 @@ index b973011..3b92813 100644
    // UiWindow can read the outgoing state while it switches input clients.
    retired_state_ = State();
    dispatch_ = {};
-@@ -128,12 +128,28 @@ void TextInputBridge::SetCaretWidth(float width) {
+@@ -128,12 +128,28 @@
    }
  }
  
@@ -144,11 +241,11 @@ index b973011..3b92813 100644
 +
 +bool TextInputBridge::CancelComposition() {
 +  if (!dispatch_ || core_session_id_ == 0 || !core_->hasComposition()) return false;
-+  se::ImeCommand command;
-+  command.kind = se::ImeCommandKind::CANCEL_COMPOSITION;
++  ImeCommand command;
++  command.kind = ImeCommandKind::CANCEL_COMPOSITION;
 +  const auto result = core_->applyImeCommands({core_session_id_, {command}});
 +  dispatch_(result);
-+  return result.ime_state.result_code == se::ImeResultCode::OK && !core_->hasComposition();
++  return result.ime_state.result_code == ImeResultCode::OK && !core_->hasComposition();
 +}
 +
  TextInputConfiguration TextInputBridge::Configuration() const {
@@ -161,7 +258,7 @@ index b973011..3b92813 100644
        .keyboard_policy = SoftwareKeyboardPolicy::Manual,
    };
  }
-@@ -164,6 +180,7 @@ bool TextInputBridge::Matches(TextInputSessionId session) const noexcept {
+@@ -164,6 +180,7 @@
  }
  
  bool TextInputBridge::BeginCoreSession() {
@@ -169,7 +266,7 @@ index b973011..3b92813 100644
    if (core_session_id_ != 0) {
      return true;
    }
-@@ -175,7 +192,10 @@ bool TextInputBridge::BeginCoreSession() {
+@@ -175,7 +192,10 @@
    return true;
  }
  
@@ -181,7 +278,7 @@ index b973011..3b92813 100644
    const auto session = std::exchange(core_session_id_, 0);
    if (session != 0) {
      const auto result = core_->endImeSession(session);
-@@ -187,7 +207,7 @@ void TextInputBridge::EndCoreSession() {
+@@ -187,7 +207,7 @@
  
  TextInputState TextInputBridge::BeginTextInput(TextInputSessionId session) {
    if (!dispatch_) return TextInputState{session, revision_, content_revision_};
@@ -190,7 +287,7 @@ index b973011..3b92813 100644
    session_id_ = session;
    if (dispatch_ && document_ && !core_->isReadOnly()) BeginCoreSession();
    return State();
-@@ -197,7 +217,7 @@ void TextInputBridge::EndTextInput(TextInputSessionId session, TextInputEndReaso
+@@ -197,7 +217,7 @@
    if (session == 0 || session != session_id_) return;
    session_id_ = 0;
    retired_state_.reset();
@@ -199,7 +296,7 @@ index b973011..3b92813 100644
  }
  
  TextInputApplyResult TextInputBridge::ApplyTextInput(const TextInputCommandBatch& batch) {
-@@ -207,7 +227,7 @@ TextInputApplyResult TextInputBridge::ApplyTextInput(const TextInputCommandBatch
+@@ -207,7 +227,7 @@
    if (core_->isReadOnly()) {
      return {TextInputResultCode::ReadOnly};
    }
@@ -207,32 +304,30 @@ index b973011..3b92813 100644
 +  if (!input_enabled_ || batch.commands.empty() || !BeginCoreSession()) {
      return {TextInputResultCode::Rejected};
    }
-   se::ImeCommandBatch request;
+   ImeCommandBatch request;
 diff --git a/src/codeeditor/text_input_bridge.h b/src/codeeditor/text_input_bridge.h
-index 2882a40..4a1518e 100644
 --- a/src/codeeditor/text_input_bridge.h
 +++ b/src/codeeditor/text_input_bridge.h
-@@ -18,6 +18,8 @@ class TextInputBridge final : public TextInputClient {
+@@ -16,6 +16,8 @@
+   TextInputBridge(std::shared_ptr<EditorCore> core, std::shared_ptr<CoreDocument> document,
+                   Dispatch dispatch, TextKey key, HitTest hit_test, RangeRects range_rects);
    void Detach();
-   void OnAction(const sweeteditor::EditorActionResult& result);
-   void SetCaretWidth(float width);
 +  void SetInputEnabled(bool enabled);
 +  bool CancelComposition();
-   [[nodiscard]] bool IsActive() const noexcept { return dispatch_ && session_id_ != 0; }
- 
-   TextInputConfiguration Configuration() const override;
-@@ -31,8 +33,9 @@ class TextInputBridge final : public TextInputClient {
-   void EndTextInput(TextInputSessionId session, TextInputEndReason reason) override;
+   void OnAction(const EditorActionResult& result);
+   void SetCaretWidth(float width);
+   bool IsActive() const noexcept { return dispatch_ && session_id_ != 0; }
+@@ -32,7 +34,8 @@
  
   private:
-+  enum class CompositionEndPolicy { Finish, Cancel };
    bool BeginCoreSession();
 -  void EndCoreSession();
++  enum class CompositionEndPolicy { Finish, Cancel };
 +  void EndCoreSession(CompositionEndPolicy policy);
-   [[nodiscard]] bool Matches(TextInputSessionId session) const noexcept;
+   bool Matches(TextInputSessionId session) const noexcept;
  
-   std::shared_ptr<sweeteditor::EditorCore> core_;
-@@ -47,6 +50,7 @@ class TextInputBridge final : public TextInputClient {
+   std::shared_ptr<EditorCore> core_;
+@@ -47,6 +50,7 @@
    std::uint64_t revision_ = 0;
    std::uint64_t content_revision_ = 0;
    float caret_width_ = 2.0F;

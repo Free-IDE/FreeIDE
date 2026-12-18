@@ -2,10 +2,7 @@
 # Keep the upstream directory name and HuxerUIProject.cmake so mobile graph names
 # and the ordinary desktop target names stay identical to Lib-CodeEditor.
 find_package(Git REQUIRED)
-set(freeide_editor_base "4e67fd0c33a927f49727f22b90b02862ddd7d3ab")
-set(freeide_editor_patches
-    "${CMAKE_CURRENT_LIST_DIR}/patches/codeeditor-modal-input.patch"
-    "${CMAKE_CURRENT_LIST_DIR}/patches/codeeditor-caret-shape.patch")
+set(freeide_editor_patches "${CMAKE_CURRENT_LIST_DIR}/patches/codeeditor-modal-input.patch")
 execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
     WORKING_DIRECTORY "${freeide_codeeditor_source_dir}"
     OUTPUT_VARIABLE freeide_editor_head OUTPUT_STRIP_TRAILING_WHITESPACE
@@ -14,27 +11,21 @@ if (NOT freeide_editor_head STREQUAL freeide_editor_base)
     message(FATAL_ERROR "FreeIDE's CodeEditor patch requires ${freeide_editor_base}; "
         "'${freeide_codeeditor_source_dir}' is at ${freeide_editor_head}.")
 endif ()
-execute_process(COMMAND "${GIT_EXECUTABLE}" submodule status --recursive
-    WORKING_DIRECTORY "${freeide_codeeditor_source_dir}"
-    OUTPUT_VARIABLE freeide_editor_submodules COMMAND_ERROR_IS_FATAL ANY)
-if (freeide_editor_submodules MATCHES "(^|\n)[-+U]")
-    message(FATAL_ERROR "CodeEditor submodules must match the pinned base. "
-        "Run git submodule update --init --recursive in '${freeide_codeeditor_source_dir}'.")
-endif ()
 set(freeide_editor_patch_hashes "")
 foreach (freeide_editor_patch IN LISTS freeide_editor_patches)
     file(SHA256 "${freeide_editor_patch}" freeide_editor_patch_sha)
     string(APPEND freeide_editor_patch_hashes "${freeide_editor_patch_sha}\n")
 endforeach ()
 file(SHA256 "${CMAKE_CURRENT_LIST_FILE}" freeide_editor_helper_sha)
-# Include the source path because the vendor link must follow a changed checkout.
 string(SHA256 freeide_editor_key
-    "${freeide_editor_base}|${freeide_editor_patch_hashes}|${freeide_editor_helper_sha}|${freeide_codeeditor_source_dir}")
+    "${freeide_editor_base}|${freeide_editor_patch_hashes}|${freeide_editor_helper_sha}")
 set(freeide_editor_copy "${CMAKE_BINARY_DIR}/freeide-codeeditor/${freeide_editor_key}/Lib-CodeEditor")
 set(freeide_editor_stamp "${freeide_editor_copy}/.freeide-patch")
 # An in-repository build must not let git apply discover the enclosing FreeIDE
 # repository: Git otherwise skips paths relative to that repository's subdirectory.
 cmake_path(GET freeide_editor_copy PARENT_PATH freeide_editor_apply_ceiling)
+file(MAKE_DIRECTORY "${freeide_editor_apply_ceiling}")
+file(REAL_PATH "${freeide_editor_apply_ceiling}" freeide_editor_apply_ceiling)
 set(freeide_editor_apply "${CMAKE_COMMAND}" -E env --unset=GIT_DIR --unset=GIT_WORK_TREE
     --unset=GIT_INDEX_FILE "GIT_CEILING_DIRECTORIES=${freeide_editor_apply_ceiling}" "${GIT_EXECUTABLE}" apply)
 if (NOT EXISTS "${freeide_editor_stamp}")
@@ -51,20 +42,22 @@ if (NOT EXISTS "${freeide_editor_stamp}")
     set(freeide_editor_archive "${freeide_editor_copy}/base.tar")
     execute_process(COMMAND "${GIT_EXECUTABLE}" archive --format=tar
         "--output=${freeide_editor_archive}" "${freeide_editor_base}"
-        CMakeLists.txt HuxerUIProject.cmake cmake include src tests
+        CMakeLists.txt HuxerUIProject.cmake include src
         WORKING_DIRECTORY "${freeide_codeeditor_source_dir}" COMMAND_ERROR_IS_FATAL ANY)
     file(ARCHIVE_EXTRACT INPUT "${freeide_editor_archive}" DESTINATION "${freeide_editor_copy}")
     file(REMOVE "${freeide_editor_archive}")
-    # Vendor CMake builds out of tree. A link shares only the unchanged dependency
-    # sources/profiles, avoiding a large copy. Native Windows may deny symlinks.
-    file(CREATE_LINK "${freeide_codeeditor_source_dir}/3dparty"
-        "${freeide_editor_copy}/3dparty" SYMBOLIC COPY_ON_ERROR)
     foreach (freeide_editor_patch IN LISTS freeide_editor_patches)
         execute_process(COMMAND ${freeide_editor_apply} --check --whitespace=error "${freeide_editor_patch}"
             WORKING_DIRECTORY "${freeide_editor_copy}" COMMAND_ERROR_IS_FATAL ANY)
         execute_process(COMMAND ${freeide_editor_apply} --whitespace=error "${freeide_editor_patch}"
             WORKING_DIRECTORY "${freeide_editor_copy}" COMMAND_ERROR_IS_FATAL ANY)
     endforeach ()
+    # Git can report success while skipping all paths inside a parent repository.
+    file(READ "${freeide_editor_copy}/include/huxerui/codeeditor/model.h" freeide_editor_model)
+    if (NOT freeide_editor_model MATCHES "CaretShape caret_shape" OR
+            NOT freeide_editor_model MATCHES "bool text_input_enabled")
+        message(FATAL_ERROR "CodeEditor input and caret patch was skipped")
+    endif ()
     file(WRITE "${freeide_editor_stamp}" "${freeide_editor_base}\n${freeide_editor_patch_hashes}")
 endif ()
 # Detect incomplete or externally changed patch files instead of silently skipping them.

@@ -66,7 +66,7 @@ class PackagePluginSdkTest(unittest.TestCase):
         huxerui_home = self.root / "huxerui"
         huxerui_dir = huxerui_home / "lib/cmake/HuxerUI"
         ndk = self.root / "ndk"
-        self.write(huxerui_dir / "HuxerUIConfigVersion.cmake", 'set(PACKAGE_VERSION "0.5.5")\n')
+        self.write(huxerui_dir / "HuxerUIConfigVersion.cmake", 'set(PACKAGE_VERSION "0.8.0")\n')
         self.write(huxerui_home / "LICENSE", "HuxerUI license")
         self.write(ndk / "source.properties", "Pkg.Revision = 29.0.14206865\n")
         cache = {"HuxerUI_DIR": str(huxerui_dir), "HUXERUI_HOME": str(huxerui_home), "ANDROID_NDK": str(ndk),
@@ -92,7 +92,7 @@ class PackagePluginSdkTest(unittest.TestCase):
                     files = {name.removeprefix(f"{prefix}/") for name in sdk_zip.namelist()}
                     expected = set(sdk.SDK_FILES) | {"LICENSE", "sdk.json", tool, "huxerui/pluginkit/extra.h"}
                     metadata = {"schema": 1, "freeide_version": self.version, "target": target,
-                                "configuration": config, "cpp_abi": cpp_abi, "huxerui_version": "0.5.5"}
+                                "configuration": config, "cpp_abi": cpp_abi, "huxerui_version": "0.8.0"}
                     if platform == "android-arm64":
                         expected.update((*sdk.ANDROID_FILES, "LICENSE-HuxerUI.txt"))
                         metadata["android"] = {"abi": "arm64-v8a", "ndk_version": "29.0.14206865",

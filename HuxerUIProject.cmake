@@ -58,24 +58,23 @@ if (NOT TARGET HuxerUI::huxerui AND NOT TARGET HuxerUI::huxerui_static)
         set(HUXERUI_BUILD_SHARED ${freeide_build_shared_sdk} CACHE BOOL "" FORCE)
         set(HUXERUI_BUILD_STATIC ${freeide_build_static_sdk} CACHE BOOL "" FORCE)
         add_subdirectory("${HUXERUI_HOME}" "${CMAKE_BINARY_DIR}/huxerui-sdk" EXCLUDE_FROM_ALL)
-        if (freeide_build_shared_sdk)
-            get_directory_property(HuxerUI_VERSION DIRECTORY "${HUXERUI_HOME}" DEFINITION PROJECT_VERSION)
-        endif ()
+        get_directory_property(HuxerUI_VERSION DIRECTORY "${HUXERUI_HOME}" DEFINITION PROJECT_VERSION)
     elseif (HUXERUI_HOME)
-        find_package(HuxerUI 0.5.5 CONFIG REQUIRED ${freeide_sdk_components}
+        find_package(HuxerUI 0.8.0 CONFIG REQUIRED ${freeide_sdk_components}
                 PATHS "${HUXERUI_HOME}"
                 NO_DEFAULT_PATH
                 NO_CMAKE_FIND_ROOT_PATH
         )
     else ()
-        find_package(HuxerUI 0.5.5 CONFIG REQUIRED ${freeide_sdk_components})
+        find_package(HuxerUI 0.8.0 CONFIG REQUIRED ${freeide_sdk_components})
     endif ()
 endif ()
 
+if (HuxerUI_VERSION AND HuxerUI_VERSION VERSION_LESS 0.8.0)
+    message(FATAL_ERROR "FreeIDE requires HuxerUI SDK 0.8.0 or later")
+endif ()
+
 if (freeide_build_shared_sdk)
-    if (HuxerUI_VERSION VERSION_LESS 0.5.5)
-        message(FATAL_ERROR "FreeIDE plugin hosting requires HuxerUI SDK 0.5.5 or later")
-    endif ()
     if (NOT TARGET HuxerUI::huxerui OR TARGET HuxerUI::huxerui_static)
         message(FATAL_ERROR "FreeIDE plugin hosting requires the shared HuxerUI SDK alone")
     endif ()

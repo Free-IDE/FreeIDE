@@ -50,6 +50,26 @@ ce::EditorTheme CaretTheme() {
   return theme;
 }
 
+void CheckSavedChanges() {
+  static const ce::EditorController editor;
+  const Application app([] {
+    return ce::CodeEditor(editor, {.document = "one\nsame\ntwo"});
+  }, {.show_debug_overlay = false});
+  UiTest ui(app, {.viewport = {400, 240}});
+  ui.Pump();
+  Check(editor.SetDiffOriginal("1\nsame\n2"), "Cannot compare against the saved contents");
+  const auto changes = editor.GetDiffResult();
+  Check(changes && changes->hunks.size() == 2, "Expected two separate changes");
+  Check(editor.GoToDiffHunk(0) && editor.GoToNextDiffHunk() && editor.GetCursorPosition()->line == 2,
+        "Cannot navigate to the following change");
+  Check(editor.GoToPreviousDiffHunk() && editor.GetCursorPosition()->line == 0,
+        "Cannot return to the previous change");
+  Check(editor.SetDiffOriginal("one\nsame\ntwo"), "Cannot refresh the saved contents");
+  const auto saved = editor.GetDiffResult();
+  Check(saved && saved->hunks.empty(), "Saving should clear all changes");
+  Check(editor.SetDiffOriginal(std::nullopt) && !editor.GetDiffResult(), "Cannot hide the comparison");
+}
+
 void CheckCaretShapes() {
   static const ce::EditorController editor;
   const auto theme = CaretTheme();
@@ -118,6 +138,7 @@ void CheckCaretShapes() {
 int main() {
   try {
     CheckCaretShapes();
+    CheckSavedChanges();
     return 0;
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';

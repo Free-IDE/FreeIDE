@@ -243,11 +243,11 @@ class SourceHighlighter final : public ce::DecorationProvider {
   std::set<ce::DecorationType> GetCapabilities() const override { return {ce::DecorationType::SyntaxHighlight}; }
 
   Task<void> ProvideDecorations(ce::DecorationContext context, ce::DecorationReceiver receiver) override {
-    if (!context.document_text) co_return;
-    auto result = co_await RunWorker([](std::shared_ptr<const std::string> text, std::string language, Color background,
+    if (!context.document.IsValid() || receiver.IsCancelled()) co_return;
+    auto result = co_await RunWorker([](ce::DocumentSnapshot document, std::string language, Color background,
                                         std::shared_ptr<const InstalledSyntax> syntax) {
-      return HighlightSource(*text, language, background, syntax);
-    }, context.document_text, language_, background_, syntax_);
+      return HighlightSource(document.GetText(), language, background, syntax);
+    }, context.document, language_, background_, syntax_);
     if (receiver.IsCancelled()) co_return;
     if (!result.styles.empty()) editor_.RegisterBatchTextStyles(std::move(result.styles));
     receiver.Accept(std::move(result.decorations));
@@ -275,6 +275,15 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
   const auto query = UseState(TextEditingValue{});
   const auto replacement = UseState(TextEditingValue{});
   const auto ready = UseState(false);
+  const auto compare = UseState(false);
+  const auto has_changes = UseState(false);
+  const auto baseline = options.read_only ? nullptr : options.saved_content;
+  const bool comparing = compare.Get() && baseline;
+  Lifecycle([editor, ready, baseline, comparing] {
+    if (!ready.Get()) return;
+    if (comparing) editor.SetDiffOriginal(baseline->text);
+    else editor.SetDiffOriginal(std::nullopt);
+  }, editor, ready.Get(), baseline, comparing);
   const auto revision = UseState(std::uint64_t{0});
   const auto search = UseState(std::optional<ce::SearchState>{});
   const auto cursor = UseState(ce::TextPosition{});
@@ -424,12 +433,21 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
     Row {
       tool(app::images::undo, l10n::undo, editor.CanUndo(), [editor] { editor.Undo(); }),
       tool(app::images::redo, l10n::redo, editor.CanRedo(), [editor] { editor.Redo(); }),
+      baseline ? tool(app::images::compare, comparing ? l10n::hide_changes : l10n::show_changes,
+                      ready.Get(), [compare] { compare = !compare.Get(); }) : View{},
+      comparing ? tool(app::images::chevron_up, l10n::previous_change, has_changes.Get(),
+                       [editor] { editor.GoToPreviousDiffHunk(); }) : View{},
+      comparing ? tool(app::images::chevron_down, l10n::next_change, has_changes.Get(),
+                       [editor] { editor.GoToNextDiffHunk(); }) : View{},
       Spacer().With(Grow()),
     }.With(Padding(EdgeInsets::Symmetric(4.0F, 2.0F)), Spacing(2.0F),
            Background(theme.colors.surface), CrossAlign(CrossAxisAlignment::Center)),
     Divider(),
     find_bar,
     ce::CodeEditor(editor, std::move(editor_options))
+        .On<ce::EditorEvents::DiffUpdated>([has_changes](const ce::DiffUpdatedEvent& event) {
+          has_changes = !event.result.hunks.empty();
+        })
         .On<ce::EditorEvents::DocumentLoaded>([=] {
           ready = true;
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS

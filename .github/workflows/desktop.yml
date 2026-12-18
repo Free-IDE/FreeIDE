@@ -43,8 +43,8 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
-            clang-19 pkg-config ninja-build libgtk-4-dev libepoxy-dev libsoup-3.0-dev \
-            libpango1.0-dev libfontconfig-dev binutils dpkg-dev rpm file \
+            clang-19 cmake pkg-config ninja-build libgtk-4-dev libepoxy-dev libsoup-3.0-dev \
+            libpango1.0-dev libfontconfig-dev libssl-dev binutils dpkg-dev rpm file \
             squashfs-tools desktop-file-utils libfuse2t64 curl ca-certificates
           archive=patchelf-0.19.0-x86_64.tar.gz
           curl --fail --location --retry 3 \
@@ -75,7 +75,7 @@ jobs:
           xlings-version: '2026.12.5.1'
           cache: 'false'
 
-      - name: Install HuxerUI 0.5.5 SDK
+      - name: Install HuxerUI 0.8.0 SDK
         run: bash .github/scripts/setup_huxerui.sh "${DESKTOP_SLUG%%-*}"
         env:
           DESKTOP_SLUG: ${{ matrix.slug }}

@@ -65,7 +65,7 @@ jobs:
           xlings-version: '2026.12.5.1'
           cache: 'false'
 
-      - name: Install HuxerUI 0.5.5 SDK
+      - name: Install HuxerUI 0.8.0 SDK
         run: bash .github/scripts/setup_huxerui.sh android
 
       - name: Build Android arm64 APK
@@ -172,7 +172,7 @@ jobs:
           xlings-version: '2026.12.5.1'
           cache: 'false'
 
-      - name: Install HuxerUI 0.5.5 SDK
+      - name: Install HuxerUI 0.8.0 SDK
         run: bash .github/scripts/setup_huxerui.sh ios
 
       - name: Prepare iOS shell and build with HuxerUI CLI
