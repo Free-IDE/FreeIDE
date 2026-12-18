@@ -55,7 +55,7 @@ huxerui::View WindowStatusBar(std::shared_ptr<EditorStatusSource> source, std::s
 
 struct SourceEditorOptions {
   huxerui::codeeditor::Document document;
-  TextSnapshot::Ptr saved_content;
+  std::function<void()> compare_saved;
   std::string language;
   std::string filename;
   huxerui::State<FindPanelState> find;
@@ -74,9 +74,11 @@ struct Comparison {
   std::string title;
   huxerui::codeeditor::Document original;
   huxerui::codeeditor::Document modified;
+  TextSnapshot::Ptr initial;
   std::uint64_t revision;
 };
-huxerui::View ComparisonPane(std::shared_ptr<const Comparison> comparison, std::string language);
+huxerui::View ComparisonPane(std::shared_ptr<const Comparison> comparison, std::string language,
+                             std::function<void(ce::DocumentSnapshot)> changed);
 using WorkbenchKeyHandler = std::function<bool(const huxerui::KeyEvent&)>;
 huxerui::View Workbench(huxerui::State<WorkbenchKeyHandler> dispatch);
 huxerui::WindowOptions FolioWindowOptions();

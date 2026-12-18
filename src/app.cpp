@@ -229,7 +229,8 @@ View WindowStatusBar(std::shared_ptr<EditorStatusSource> source, std::string mes
 }
 
 [[huxerui::composable]]
-View ComparisonPane(std::shared_ptr<const Comparison> comparison, std::string language) {
+View ComparisonPane(std::shared_ptr<const Comparison> comparison, std::string language,
+                    std::function<void(ce::DocumentSnapshot)> changed) {
   const auto controller = ce::UseDiffEditor();
   const auto& theme = UseTheme();
   const auto settings = UseService<SettingsStore>();
@@ -242,14 +243,16 @@ View ComparisonPane(std::shared_ptr<const Comparison> comparison, std::string la
     const auto make = [&] { return std::make_shared<SourceHighlighter>(id, syntax ? syntax->highlight : nullptr); };
     providers = std::array{make(), make()};
   }, id, syntax);
-  const auto split = UseState(UseViewportClass() != ViewportClass::Compact);
+  const auto split = UseState(true);
   const auto folded = UseState(false);
   const auto stats = UseState(ce::DiffStats{});
   ce::DiffOptions options;
   options.original.document = comparison->original;
   options.modified.document = comparison->modified;
-  options.original.read_only = options.modified.read_only = true;
-  options.diff_settings.show_hunk_actions = false;
+  options.original.read_only = true;
+  options.modified.read_only = false;
+  options.diff_settings.show_hunk_actions = true;
+  options.diff_settings.alignment_mode = ce::DiffAlignmentMode::JetBrains;
   options.diff_settings.view_mode = split.Get() ? ce::DiffViewMode::SideBySide : ce::DiffViewMode::Unified;
   options.diff_settings.collapse_unchanged_regions = folded.Get();
   options.editor_settings.editor_text_size = static_cast<float>(prefs.text_size);
@@ -257,26 +260,38 @@ View ComparisonPane(std::shared_ptr<const Comparison> comparison, std::string la
   options.editor_settings.line_spacing_mult = desktop::editor_line_spacing;
   options.editor_settings.line_number_margin = desktop::inset;
   options.editor_settings.content_start_padding = desktop::inset;
-  options.theme = ce::EditorTheme::FromThemeSpec(theme);
+  const bool dark = theme.brightness == ThemeBrightness::Dark;
+  options.theme = dark ? ce::EditorTheme::Dark() : ce::EditorTheme::Light();
   ConfigureSyntaxColors(*options.theme);
   if (providers.Get()[0]) {
     options.original.decoration_providers.push_back(providers.Get()[0]);
     options.modified.decoration_providers.push_back(providers.Get()[1]);
   }
-  const auto toggle = split.Get() ? l10n::diff_unified : l10n::diff_split;
   const auto fold = folded.Get() ? l10n::diff_expand : l10n::diff_collapse;
   const auto& count = stats.Get();
-  const auto summary = "+" + std::to_string(count.added_lines) + "  −" + std::to_string(count.deleted_lines)
-      + "  ~" + std::to_string(count.modified_lines);
+  auto mode_style = UseEnvironment<SegmentedButtonStyle>();
+  mode_style.minimum_height = IsMobilePlatform() ? 36.0F : 24.0F;
+  mode_style.minimum_segment_width = 42.0F;
+  mode_style.padding = EdgeInsets::Symmetric(8.0F, 2.0F);
+  mode_style.corner_radii = CornerRadii{5.0F};
+  mode_style.background = theme.colors.surface;
+  mode_style.selected_background = theme.colors.surface_container_high;
+  mode_style.selected_label = theme.colors.on_surface;
+  mode_style.border = mode_style.selected_border = Border{theme.colors.outline, 1.0F};
+  mode_style.label_style = TextStyle{Font::System(theme.typography.label_large), theme.colors.on_surface_variant};
+  const auto modes = SegmentedButton({"Split", "Unified"}, split.Get() ? 0U : 1U)
+      .OnChanged([controller, split](std::size_t index) {
+        split = index == 0;
+        controller.SetViewMode(split.Get() ? ce::DiffViewMode::SideBySide : ce::DiffViewMode::Unified);
+      }).Key("diff-layout");
+  const auto added = dark ? Color::Rgb(119, 201, 150) : Color::Rgb(15, 119, 65);
+  const auto removed = dark ? Color::Rgb(246, 117, 133) : Color::Rgb(178, 41, 55);
+  const auto modified = dark ? Color::Rgb(130, 166, 248) : Color::Rgb(35, 86, 176);
   return Column{
       Row{
         Text(comparison->title, TextRole::Label).LineLimit(1).Overflow(TextOverflow::Ellipsis)
             .With(Grow(), Tooltip(comparison->title)),
-        Text(summary, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
-        IconButton(app::images::compare, toggle).OnClick([controller, split] {
-          split = !split.Get();
-          controller.SetViewMode(split.Get() ? ce::DiffViewMode::SideBySide : ce::DiffViewMode::Unified);
-        }).With(Tooltip(toggle)),
+        ProvideEnvironment(mode_style, modes),
         IconButton(app::images::indent, fold).OnClick([controller, folded] {
           folded = !folded.Get();
           if (folded.Get()) controller.CollapseAllUnchangedRegions();
@@ -293,7 +308,19 @@ View ComparisonPane(std::shared_ptr<const Comparison> comparison, std::string la
       ce::DiffEditor(controller, std::move(options))
           .On<ce::DiffEvents::DiffUpdated>([stats](const ce::DiffUpdatedEvent& event) {
             stats = event.result.stats;
+          })
+          .On<ce::DiffEvents::ModifiedTextChanged>([controller, changed](const ce::TextChangedEvent&) {
+            if (const auto document = controller.GetModifiedDocument()) changed(document->CreateSnapshot());
           }).With(Grow()).Key("plugin-comparison"),
+      Divider(),
+      Row{
+        Text(StringVariant::Format(l10n::diff_count, std::to_string(count.hunk_count)), TextRole::Label)
+            .LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow()),
+        Text("+" + std::to_string(count.added_lines), TextRole::Label).With(Foreground(added)),
+        Text("−" + std::to_string(count.deleted_lines), TextRole::Label).With(Foreground(removed)),
+        Text("~" + std::to_string(count.modified_lines), TextRole::Label).With(Foreground(modified)),
+        Text(id.empty() ? "text" : id, TextRole::Label).With(Foreground(theme.colors.on_surface_variant)),
+      }.With(Padding(EdgeInsets::Symmetric(8.0F, 3.0F)), Spacing(8.0F), CrossAlign(CrossAxisAlignment::Center)),
   }.With(Grow(), CrossAlign(CrossAxisAlignment::Stretch), ClipChildren());
 }
 
@@ -303,15 +330,6 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
   const auto query = UseState(TextEditingValue{});
   const auto replacement = UseState(TextEditingValue{});
   const auto ready = UseState(false);
-  const auto compare = UseState(false);
-  const auto has_changes = UseState(false);
-  const auto baseline = options.read_only ? nullptr : options.saved_content;
-  const bool comparing = compare.Get() && baseline;
-  Lifecycle([editor, ready, baseline, comparing] {
-    if (!ready.Get()) return;
-    if (comparing) editor.SetDiffOriginal(baseline->document.GetText());
-    else editor.SetDiffOriginal(std::nullopt);
-  }, editor, ready.Get(), baseline, comparing);
   const auto revision = UseState(std::uint64_t{0});
   const auto search = UseState(std::optional<ce::SearchState>{});
   const auto cursor = UseState(ce::TextPosition{});
@@ -475,8 +493,8 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
   const bool can_undo = editor.CanUndo();
   const bool can_redo = editor.CanRedo();
   const bool editable = options.available && !options.read_only;
-  const bool saved = static_cast<bool>(baseline);
-  const auto tools = [editor, compare, has_changes, ready, comparing, can_undo, can_redo, editable, saved, desktop] {
+  const auto compare = options.compare_saved;
+  const auto tools = [editor, compare, ready, can_undo, can_redo, editable, desktop] {
     const float size = desktop ? desktop::button : 44.0F;
     const auto tool = [&](const ImageResource& icon, StringVariant label, bool enabled, auto execute) {
       return IconButton(icon, label).OnClick(std::move(execute)).With(
@@ -485,12 +503,7 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
     return Row {
       tool(app::images::undo, l10n::undo, can_undo, [editor] { editor.Undo(); }),
       tool(app::images::redo, l10n::redo, can_redo, [editor] { editor.Redo(); }),
-      saved ? tool(app::images::compare, comparing ? l10n::hide_changes : l10n::show_changes,
-                   ready.Get(), [compare] { compare = !compare.Get(); }) : View{},
-      comparing ? tool(app::images::chevron_up, l10n::previous_change, has_changes.Get(),
-                       [editor] { editor.GoToPreviousDiffHunk(); }) : View{},
-      comparing ? tool(app::images::chevron_down, l10n::next_change, has_changes.Get(),
-                       [editor] { editor.GoToNextDiffHunk(); }) : View{},
+      compare ? tool(app::images::compare, l10n::show_changes, ready.Get(), compare) : View{},
     }.With(CrossAlign(CrossAxisAlignment::Center));
   };
   // Leave room for the tabs in compact windows and keep touch controls on mobile.
@@ -502,16 +515,13 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
     return [source, current] {
       if (current && source->tools.Get() == current) source->tools = nullptr;
     };
-  }, source, in_tabs, editor, comparing, can_undo, can_redo, editable, saved);
+  }, source, in_tabs, editor, can_undo, can_redo, editable, static_cast<bool>(compare));
   return Column {
     in_tabs ? View{} : Row{tools(), Spacer().With(Grow())}.With(
         Padding(EdgeInsets::Symmetric(4.0F, 2.0F)), Background(theme.colors.surface)),
     in_tabs ? View{} : Divider(),
     find_bar,
     ce::CodeEditor(editor, std::move(editor_options))
-        .On<ce::EditorEvents::DiffUpdated>([has_changes](const ce::DiffUpdatedEvent& event) {
-          has_changes = !event.result.hunks.empty();
-        })
         .On<ce::EditorEvents::DocumentLoaded>([=] {
           ready = true;
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS

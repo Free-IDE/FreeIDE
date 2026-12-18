@@ -12,7 +12,7 @@ namespace freeide::plugins {
 enum class SidePanelSide { Left = 0, Right = 1, Bottom = 2 };
 
 /// Optional window service. Invoke on the UI thread with two UTF-8 snapshots.
-/// The host owns the read-only comparison and never writes either snapshot.
+/// The host owns both snapshots. Edits affect only an independent draft.
 struct DiffViewer {
     using Open = std::function<void(std::string filename, std::string title,
                                     std::string original, std::string modified)>;

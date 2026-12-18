@@ -201,6 +201,7 @@ struct DocumentTab {
   }
 
   bool Dirty() const {
+    if (const auto& diff = comparison.Get()) return content.Dirty(diff->initial);
     const auto& original = saved.Get();
     return content.Dirty(original ? original->content : nullptr);
   }
@@ -686,7 +687,7 @@ public:
   void ReportCommandResult(const freeide::plugins::CommandResult& result) const;
 #endif
   void NewDocument(bool sample = false) const;
-  void ShowComparison(std::string filename, std::string title, std::string before, std::string after) const;
+  void ShowComparison(std::string filename, std::string title, ce::Document before, ce::Document after) const;
   void NewWindow() const;
   void ShowSettings(std::string page = "appearance-options") const;
 #ifdef FREEIDE_HAS_PLUGINKIT
@@ -710,7 +711,9 @@ public:
   bool CanDrop() const;
   bool HoverDrop(const DesktopDropPreview& preview) const;
   bool DropPaths(Point point, std::vector<File> paths) const;
-  void OpenDroppedPaths(std::vector<File> paths, DropHit hit) const;
+  void InspectDroppedPaths(std::vector<File> paths, DropHit hit) const;
+  void OpenDroppedPaths(std::vector<File> paths, DropHit hit, bool replace = false) const;
+  void OpenDroppedInNewWindow(std::vector<File> paths, DropHit hit) const;
   void RestoreWorkspace() const;
   void RestoreWindows() const;
   void RelocateTab(Tab tab) const;
@@ -774,10 +777,10 @@ bool WorkbenchActions::CanExecute(FolioCommand command, const CommandTarget& tar
   case FolioCommand::OpenFile:
     return picker->CanOpenFiles();
   case FolioCommand::Save:
-    return ready() && !tab->IsReadOnly() && !tab->Busy() &&
+    return ready() && (!tab->IsReadOnly() || tab->comparison.Get()) && !tab->Busy() &&
         (tab->saved.Get() || picker->CanOpenDirectories(true) || picker->CanSaveFiles());
   case FolioCommand::SaveAs:
-    return ready() && !tab->comparison.Get() && !tab->Busy() &&
+    return ready() && !tab->Busy() &&
         (picker->CanOpenDirectories(true) || picker->CanSaveFiles());
   case FolioCommand::Find:
     return ready() && !tab->comparison.Get();
@@ -1125,15 +1128,19 @@ Tab WorkbenchActions::AddTab(std::string name, std::string text, std::shared_ptr
 }
 
 void WorkbenchActions::ShowComparison(std::string filename, std::string title,
-                                      std::string before, std::string after) const {
+                                      ce::Document before, ce::Document after) const {
   if (!window.IsOpen() || !Available()) return;
-  // Reuse a single transient review tab. Neither snapshot is a file target or a draft.
+  // Reuse clean previews only. An edited right pane is a separate unsaved document.
   const auto& tabs = workspace->tabs.Get();
-  const auto found = std::ranges::find_if(tabs, [](const Tab& tab) { return tab->comparison.Get() != nullptr; });
+  const auto found = std::ranges::find_if(tabs, [](const Tab& tab) {
+    return tab->comparison.Get() && !tab->Busy() && !tab->Dirty();
+  });
   const auto tab = found == tabs.end() ? AddTab(filename, {}) : *found;
   const auto revision = tab->comparison.Get() ? tab->comparison.Get()->revision + 1 : 1;
+  const auto initial = TextSnapshot::Capture(after.CreateSnapshot());
+  tab->content = DocumentContent(initial);
   tab->comparison = std::make_shared<const Comparison>(Comparison{
-      std::move(filename), std::move(title), ce::Document(std::move(before)), ce::Document(std::move(after)), revision});
+      std::move(filename), std::move(title), std::move(before), std::move(after), initial, revision});
   Select(tab);
 }
 
@@ -1540,7 +1547,7 @@ bool WorkbenchActions::DropPaths(Point point, std::vector<File> paths) const {
   if (!hit) return false;
   if (hit->area.kind == DropArea::Kind::Editor) {
     tasks.Post([self = *this, paths = std::move(paths), hit = *hit]() mutable {
-      self.OpenDroppedPaths(std::move(paths), hit);
+      self.InspectDroppedPaths(std::move(paths), hit);
     });
     return true;
   }
@@ -1573,8 +1580,40 @@ bool WorkbenchActions::DropPaths(Point point, std::vector<File> paths) const {
   return true;
 }
 
-void WorkbenchActions::OpenDroppedPaths(std::vector<File> paths, DropHit hit) const {
+void WorkbenchActions::InspectDroppedPaths(std::vector<File> paths, DropHit hit) const {
   if (!CanDrop()) return;
+  Launch(true, [self = *this, paths = std::move(paths), hit]() mutable -> Task<void> {
+    bool contains_directory = false;
+    for (const auto& path : paths) {
+      const auto info = co_await path.StatAsync();
+      if (info.Succeeded() && info.Value().type == FileType::Directory) {
+        contains_directory = true;
+        break;
+      }
+    }
+    if (!contains_directory) {
+      self.OpenDroppedPaths(std::move(paths), hit);
+      co_return;
+    }
+    self.ShowChoices("打开文件夹", "选择如何打开此工作区。替换当前工作区会关闭当前打开的文档，未保存的修改也会丢失。",
+        {{"取消", [] {}},
+         {"在新窗口打开", [self, paths, hit] { self.OpenDroppedInNewWindow(paths, hit); }, ChoiceTone::Secondary},
+         {"替换当前工作区", [self, paths = std::move(paths), hit]() mutable {
+            self.OpenDroppedPaths(std::move(paths), hit, true);
+          }, ChoiceTone::Destructive}});
+  });
+}
+
+void WorkbenchActions::OpenDroppedPaths(std::vector<File> paths, DropHit hit, bool replace) const {
+  if (!CanDrop()) return;
+  if (replace) {
+    workspace->tabs = std::vector<Tab>{};
+    workspace->selected = 0;
+    workspace->editors = DockTree{};
+    workspace->folders = std::vector<Entry>{};
+    workspace->active_project = 0;
+    folio->Persist(*workspace);
+  }
   Status({}, {});
   Launch(true, [self = *this, paths = std::move(paths), hit]() -> Task<void> {
     std::vector<Target> files;
@@ -1602,6 +1641,24 @@ void WorkbenchActions::OpenDroppedPaths(std::vector<File> paths, DropHit hit) co
     }
     if (!files.empty()) co_await self.OpenTargets(std::move(files), {}, {}, hit);
   });
+}
+
+void WorkbenchActions::OpenDroppedInNewWindow(std::vector<File> paths, DropHit hit) const {
+  if (!Available() || !application.SupportsMultipleWindows()) return;
+  auto destination = std::make_shared<Workspace>();
+  destination->detached = true;
+  destination->sidebar_visible = false;
+  folio->installing_detached = destination;
+  try {
+    destination->window = application.OpenWindow(App, FolioWindowOptions());
+    auto actions = *this;
+    actions.workspace = destination;
+    actions.window = *destination->window;
+    actions.OpenDroppedPaths(std::move(paths), hit);
+  } catch (const std::exception& error) {
+    folio->installing_detached.reset();
+    Status({}, error.what());
+  }
 }
 
 Task<std::optional<FileSource>> OpenWorkspacePath(WorkspaceLocation location, FileType type) {
@@ -2595,6 +2652,7 @@ void WorkbenchActions::MarkSaved(const Save& request, Target target) const {
     request->tab->source_folder = nullptr;
     request->tab->source_relative.clear();
   }
+  request->tab->comparison = nullptr;
   request->tab->saved = std::make_shared<const SavedDocument>(SavedDocument{target, request->snapshot});
   folio->Remember({{{}, target->Name(), folio->Location(target->reference), RecentKind::File}, target, {}});
   folio->Persist(*workspace);
@@ -2980,7 +3038,13 @@ View CodeDocumentPage(WorkbenchActions actions, Tab tab, bool active) {
   const auto language = tab->IsReadOnly() ? std::string_view{} : SourceLanguageFor(name);
   auto source = SourceEditorPane(editor, {
       .document = *document_state.Get(),
-      .saved_content = tab->saved.Get() ? tab->saved.Get()->content : nullptr,
+      .compare_saved = tab->saved.Get() && !tab->IsReadOnly() ? std::function<void()>([actions, tab] {
+        const auto& saved = tab->saved.Get();
+        if (!saved) return;
+        actions.ShowComparison(tab->Name(), tab->Name() + "    " + actions.resources->GetString(l10n::show_changes),
+            ce::Document::FromSnapshot(saved->content->document),
+            ce::Document::FromSnapshot(tab->content.Snapshot()->document));
+      }) : std::function<void()>{},
       .language = language.empty() ? "text" : std::string(language),
       .filename = tab->IsReadOnly() ? std::string{} : name,
       .find = tab->find,
@@ -3243,7 +3307,9 @@ View FileTabBar(WorkbenchActions actions, const DockTabBarContext& group, MenuHa
       return other->Name() == name;
     });
     std::string parent_label;
-    if (same_name > 1) {
+    if (tab->comparison.Get()) {
+      parent_label = "Diff";
+    } else if (same_name > 1) {
       if (const auto& saved = tab->saved.Get()) {
         if (const auto local = saved->target->reference.AsFile(); local && local->Parent()) {
           parent_label = local->Parent()->Name();
@@ -3387,7 +3453,10 @@ View DocumentArea(WorkbenchActions actions) {
         }.With(Grow(), Padding(18.0F), Spacing(12.0F), MainAlign(MainAxisAlignment::Center),
                CrossAlign(CrossAxisAlignment::Center));
       } else if (const auto& diff = tab->comparison.Get()) {
-        page = ComparisonPane(diff, std::string(SourceLanguageFor(diff->filename)))
+        page = ComparisonPane(diff, std::string(SourceLanguageFor(diff->filename)),
+            [tab, diff](ce::DocumentSnapshot snapshot) {
+              if (tab->comparison.Get() == diff) tab->content.Publish(std::move(snapshot));
+            })
             .With(Grow()).Key("comparison-" + std::to_string(diff->revision));
       } else {
         page = CodeDocumentPage(actions, tab, visible);
@@ -4068,7 +4137,8 @@ View PluginSidePanel(WorkbenchActions actions, std::shared_ptr<FilePlugins> plug
   using freeide::plugins::DiffViewer;
   const auto viewer = UseState(DiffViewer{std::make_shared<const DiffViewer::Open>(
       [actions](std::string filename, std::string title, std::string before, std::string after) {
-        actions.ShowComparison(std::move(filename), std::move(title), std::move(before), std::move(after));
+        actions.ShowComparison(std::move(filename), std::move(title),
+                               ce::Document(std::move(before)), ce::Document(std::move(after)));
       })});
   const auto mounted = UseState(std::shared_ptr<MountedSidePanel>{});
   const auto error = UseState(std::string{});
