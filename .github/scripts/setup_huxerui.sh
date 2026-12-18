@@ -26,7 +26,7 @@ else
 fi
 mkdir "$dir/sdk"
 if [[ "$1" == windows ]]; then
-    unzip -q "$dir/$archive" -d "$dir/sdk"
+    python -m zipfile -e "$(cygpath -m "$dir/$archive")" "$(cygpath -m "$dir/sdk")"
 else
     tar -xzf "$dir/$archive" -C "$dir/sdk"
 fi
