@@ -2,7 +2,7 @@
 
 [OmniFile](../README.md) · [Build from source](build.md) · [Plugins](plugins.md)
 
-This guide covers the `main` branch. Check [Releases](https://github.com/Free-IDE/FreeIDE/releases) for packaged versions.
+This guide covers the `main` branch. Check [Releases](https://github.com/Free-IDE/OmniFile/releases) for packaged versions.
 
 ## Files and sidebar
 

@@ -27,11 +27,11 @@ OmniFile 关注文件的打开、阅读、定位、对照和预览。它不以�
 
 ## 平台
 
-桌面发布配置覆盖 Windows x86_64、Linux x86_64 与 ARM64、macOS x86_64 与 ARM64。每个版本的实际发布文件和系统要求以[下载页面](https://free-ide.github.io/FreeIDE/)及对应发行说明为准。Android、iOS 和 Web 有构建配置，仍属于实验性目标，不能据此推断已完成正式支持。
+桌面发布配置覆盖 Windows x86_64、Linux x86_64 与 ARM64、macOS x86_64 与 ARM64。每个版本的实际发布文件和系统要求以[下载页面](https://free-ide.github.io/OmniFile/)及对应发行说明为准。Android、iOS 和 Web 有构建配置，仍属于实验性目标，不能据此推断已完成正式支持。
 
 ## 下载与使用
 
-从 [GitHub Releases](https://github.com/Free-IDE/FreeIDE/releases) 获取与操作系统和处理器架构匹配的文件。各安装包的校验和随版本发布。
+从 [GitHub Releases](https://github.com/Free-IDE/OmniFile/releases) 获取与操作系统和处理器架构匹配的文件。各安装包的校验和随版本发布。
 
 阅读[使用指南](docs/user-guide.md)了解打开文件、并排预览、Git 比较、设置和快捷键。查看[产品说明](docs/product.md)了解目标用户、产品边界和路线图。
 
@@ -41,15 +41,15 @@ OmniFile 延续现有原生插件机制，插件可为文件提供处理器、�
 
 - [插件目录及安装方式](docs/plugins.md)
 - [构建与开发指南](docs/build.md)
-- [插件 API](plugin-sdk/README.md)
+- [插件 API](plugin-sdk/)
 
 ## 构建
 
 从源码克隆并初始化子模块：
 
 ```sh
-git clone --recurse-submodules https://github.com/Free-IDE/FreeIDE.git
-cd FreeIDE
+git clone --recurse-submodules https://github.com/Free-IDE/OmniFile.git
+cd OmniFile
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 2
 ```

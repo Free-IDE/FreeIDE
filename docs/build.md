@@ -5,8 +5,8 @@
 The `OmniFile` CMake target in the repository root builds the app with HuxerUI 0.8.0. Use CMake 3.24 or later. Clone the editor submodule with the app.
 
 ```sh
-git clone --recurse-submodules https://github.com/Free-IDE/FreeIDE.git
-cd FreeIDE
+git clone --recurse-submodules https://github.com/Free-IDE/OmniFile.git
+cd OmniFile
 ```
 
 For an existing checkout, run `git submodule update --init --recursive`.

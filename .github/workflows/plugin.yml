@@ -47,7 +47,7 @@ jobs:
       - name: Check out matching host and CI tools
         uses: actions/checkout@v4
         with:
-          repository: ${{ inputs.host-ref && 'Free-IDE/FreeIDE' || github.repository }}
+          repository: ${{ inputs.host-ref && 'Free-IDE/OmniFile' || github.repository }}
           ref: ${{ inputs.host-ref || github.sha }}
           path: host
           submodules: recursive

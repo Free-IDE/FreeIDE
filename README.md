@@ -27,11 +27,11 @@ Dedicated PDF, Word, Excel, PowerPoint, image, audio/video, SQLite, log-analysis
 
 ## Platforms
 
-Desktop release configuration covers Windows x86_64, Linux x86_64 and ARM64, and macOS x86_64 and ARM64. See the [download page](https://free-ide.github.io/FreeIDE/) and each release for the artifacts and system requirements actually published. Android, iOS and Web have build configuration and remain experimental targets. Configuration alone does not mean a platform is production-ready.
+Desktop release configuration covers Windows x86_64, Linux x86_64 and ARM64, and macOS x86_64 and ARM64. See the [download page](https://free-ide.github.io/OmniFile/) and each release for the artifacts and system requirements actually published. Android, iOS and Web have build configuration and remain experimental targets. Configuration alone does not mean a platform is production-ready.
 
 ## Download and use
 
-Get a build for your operating system and processor from [GitHub Releases](https://github.com/Free-IDE/FreeIDE). Checksums are published with each release.
+Get a build for your operating system and processor from [GitHub Releases](https://github.com/Free-IDE/OmniFile/releases). Checksums are published with each release.
 
 The [user guide](docs/user-guide.md) covers opening files, previews, Git comparisons, settings and shortcuts. Read the [product overview](docs/product.en.md) · [产品说明](docs/product.md) for the intended audience, product boundaries and roadmap.
 
@@ -41,15 +41,15 @@ OmniFile retains its native plugin system. Plugins can provide file handlers, pr
 
 - [Available plugins and installation](docs/plugins.md)
 - [Build and development guide](docs/build.md)
-- [Plugin API](plugin-sdk/README.md)
+- [Plugin API](plugin-sdk/)
 
 ## Build
 
 Clone the repository and initialize its submodules:
 
 ```sh
-git clone --recurse-submodules https://github.com/Free-IDE/FreeIDE.git
-cd FreeIDE
+git clone --recurse-submodules https://github.com/Free-IDE/OmniFile.git
+cd OmniFile
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel 2
 ```

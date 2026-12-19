@@ -188,10 +188,10 @@ class ReleaseScriptsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             fingerprint = "A" * 40
-            build_pages.render_site("Free-IDE/FreeIDE", "https://free-ide.github.io/FreeIDE", [], out, fingerprint)
+            build_pages.render_site("Free-IDE/OmniFile", "https://free-ide.github.io/OmniFile", [], out, fingerprint)
             html_text = (out / "index.html").read_text(encoding="utf-8")
             self.assertIn(fingerprint, html_text)
-            self.assertIn("https://free-ide.github.io/FreeIDE/apt/freeide.asc", html_text)
+            self.assertIn("https://free-ide.github.io/OmniFile/apt/freeide.asc", html_text)
             self.assertIn('href="rpm/freeide.repo"', html_text)
             self.assertIn("Types: deb", html_text)
             self.assertIn("Signed-By:", html_text)
@@ -233,8 +233,8 @@ class ReleaseScriptsTest(unittest.TestCase):
                     (folder / "SHA256SUMS").write_text("0" * 64 + "  " + asset + "\n")
 
                 with patch.object(build_pages, "download_assets", side_effect=download):
-                    releases = build_pages.collect_releases("Free-IDE/FreeIDE", [release], out)
-                build_pages.render_site("Free-IDE/FreeIDE", "", releases, out, "")
+                    releases = build_pages.collect_releases("Free-IDE/OmniFile", [release], out)
+                build_pages.render_site("Free-IDE/OmniFile", "", releases, out, "")
                 page = (out / "index.html").read_text()
                 self.assertIn("/releases/download/v0.2.0/" + asset, page)
                 self.assertIn("Universal File Viewer", page)
@@ -251,8 +251,8 @@ class ReleaseScriptsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             build_pages.render_site(
-                "Free-IDE/FreeIDE",
-                "https://free-ide.github.io/FreeIDE",
+                "Free-IDE/OmniFile",
+                "https://free-ide.github.io/OmniFile",
                 [],
                 out,
                 "",

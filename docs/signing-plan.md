@@ -10,7 +10,7 @@ SHA-256 检测字节变化，不能证明发布者身份。软件源 GPG 签名�
 
 - 项目所有者在可信离线环境生成主密钥、撤销证书和备份；主私钥不进入 CI 或 Git。
 - 生产优先使用具到期日的专用 RSA3072/RSA4096 签名子密钥（兼容目标发行版的 RPM/GnuPG），主密钥仅认证/轮换。具体算法需通过目标系统签名测试再定。
-- 在 `FreeIDE-Repository` 创建受保护的 `repository-signing` environment：仅允许 main 或受控发布分支；需管理员审批；禁用不必要的旁路。
+- 在 `OmniFile-Repository` 创建受保护的 `repository-signing` environment：仅允许 main 或受控发布分支；需管理员审批；禁用不必要的旁路。
 - Secrets：`REPOSITORY_GPG_PRIVATE_KEY`（仅签名子密钥）、`REPOSITORY_GPG_PASSPHRASE`。它们不得出现在日志、命令参数、报告或公开文件中。
 - 公钥和完整主指纹提交在 keys/；独立发布页面和开发文档同时公布。CI 无已审阅公钥/预期指纹时必须失败，不能接受任意第一把密钥。
 - GitHub token 最小权限：下载只读 contents；签名构建不需组织管理；Pages deploy 仅 pages:write/id-token:write；跨仓库自动提议优先使用最小权限 GitHub App。
