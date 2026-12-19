@@ -5,7 +5,7 @@ scripts=$(cd "$(dirname "$0")" && pwd)
 host=$(cd "$scripts/../.." && pwd)
 plugin=${1:?Pass a plugin target name}
 source_dir=${2:-.}
-sdk="$PWD/host-build/plugin-sdk/FreeIDE/Release"
+sdk="$PWD/host-build/plugin-sdk/OmniFile/Release"
 args=(-DBUILD_TESTING=OFF)
 suffix=
 
@@ -31,7 +31,7 @@ esac
 common=(-G Ninja -DCMAKE_BUILD_TYPE=Release "-DHUXERUI_HOME=$HUXERUI_HOME")
 bash "$scripts/build_step.sh" cmake -S "$host" -B host-build "${common[@]}" \
     -DFREEIDE_ENABLE_DESKTOP_PLUGINS=ON -DFREEIDE_ENABLE_WEBVIEW=OFF
-bash "$scripts/build_step.sh" cmake --build host-build --target FreeIDE-plugin-sdk --parallel 2
+bash "$scripts/build_step.sh" cmake --build host-build --target OmniFile-plugin-sdk --parallel 2
 
 bash "$scripts/build_step.sh" cmake -S "$source_dir" -B plugin-build "${common[@]}" \
     "-DFREEIDE_PLUGIN_SDK=$sdk" "${args[@]}"

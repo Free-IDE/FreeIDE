@@ -8,9 +8,9 @@ if (CMAKE_HOST_APPLE AND (NOT CMAKE_SYSTEM_NAME OR CMAKE_SYSTEM_NAME STREQUAL "D
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS deployment target")
 endif ()
 
-project(FreeIDE VERSION 0.2.0 LANGUAGES NONE)
+project(OmniFile VERSION 0.2.0 LANGUAGES NONE)
 
-option(FREEIDE_BUILD_TESTS "Build FreeIDE C++ tests" OFF)
+option(FREEIDE_BUILD_TESTS "Build OmniFile C++ tests" OFF)
 # Linux desktop hosting is opt-in until its SDK/ABI is published for plugins.
 set(freeide_desktop_plugins_default OFF)
 if ("$ENV{FREEIDE_PACKAGE_PLUGINS}" STREQUAL "ON")
@@ -65,7 +65,7 @@ function(freeide_resolve_editor_source editor name default_path repository commi
     set(source_option "FOLIO_${editor}_SOURCE_DIR")
     set(fetch_option "FOLIO_FETCH_${editor}")
     set(${source_option} "" CACHE PATH "Source checkout of ${name}")
-    set(${fetch_option} "" CACHE BOOL "Fetch FreeIDE's pinned ${name} source")
+    set(${fetch_option} "" CACHE BOOL "Fetch OmniFile's pinned ${name} source")
 
     # The HuxerUI CLI discovers the mobile library graph in a separate CMake
     # configure. Environment variables can supply the same choices to both.
@@ -81,7 +81,7 @@ function(freeide_resolve_editor_source editor name default_path repository commi
     if (source_dir STREQUAL "")
         if (fetch_source)
             string(TOLOWER "freeide_${editor}" content_name)
-            # Apply FreeIDE patches before registering the library with HuxerUI.
+            # Apply OmniFile patches before registering the library with HuxerUI.
             FetchContent_Declare(${content_name}
                     GIT_REPOSITORY "${repository}"
                     GIT_TAG "${commit}"
@@ -142,7 +142,7 @@ huxerui_use_library(${PROJECT_NAME}
     PATH "${freeide_terminal_source_dir}"
 )
 
-# CodeEditor now embeds its own core. FreeIDE still needs SweetLine's syntax profiles.
+# CodeEditor now embeds its own core. OmniFile still needs SweetLine's syntax profiles.
 FetchContent_Declare(freeide_sweetline
     GIT_REPOSITORY https://github.com/FinalScave/SweetLine.git
     GIT_TAG 31a5fe3f8411aada3324d1388312b1581d284ac9

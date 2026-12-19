@@ -1,42 +1,57 @@
 <p align="center">
-  <img src="platform/web/favicon.svg" width="72" alt="">
-</p>
-<h1 align="center">FreeIDE</h1>
-<p align="center"><strong>An open-source, cross-platform code editor</strong><br>
-Read code, run tests and review changes in one workspace.</p>
-<p align="center">
-  <a href="https://github.com/Free-IDE/FreeIDE/releases/latest"><strong>Download FreeIDE</strong></a> ·
-  <a href="docs/user-guide.md">Documentation</a> ·
-  <a href="docs/plugins.md">Plugins</a> ·
-  <a href="README.zh-CN.md">简体中文</a>
+  <img src="platform/web/favicon.svg" width="96" height="96" alt="OmniFile icon">
 </p>
 
-![FreeIDE workspace with a project tree, a C++ outline and a breadcrumb showing the current function](docs/images/workspace-en.png)
+<h1 align="center">OmniFile</h1>
+<p align="center"><strong>Universal File Viewer</strong></p>
+<p align="center">One App. Every File.</p>
 
-## From the project tree to a single line
+OmniFile is a lightweight, cross-platform and extensible platform for opening and reading file contents. It brings text, logs, source files and document previews into one app, with plugins for additional formats and workflows.
 
-FreeIDE puts the project tree and the current file’s outline in one sidebar. As you read through a long function, the breadcrumb below the editor keeps its name and enclosing namespace in view, even when the declaration is several screens away.
+OmniFile focuses on opening, reading, navigating, comparing and previewing files. It is not designed as a directory manager. The existing editor remains available when a file needs changes, and plugins can add development tools.
 
-**Large files** · Syntax highlighting prioritizes the lines on screen. After a jump deep into a file, FreeIDE colors the visible code first, then uses earlier lines to refine details such as multiline comments and strings.
+## Available today
 
-**Split editors and a built-in terminal** · On desktop, an interface and its implementation can sit side by side, with a project shell just below. Builds and tests keep running when the terminal panel is hidden.
+- Open UTF-8 text and many source files with SweetLine syntax highlighting.
+- Read large files progressively. Find text, navigate symbols with Outline and breadcrumbs, and use multiple editor groups.
+- Use the Git plugin to inspect the commit graph, review worktree changes and compare revisions side by side.
+- Use the Markdown plugin for rendered documents and highlighted code blocks.
+- Use the HTML plugin to preview local static pages.
+- Use the file icon plugin to recognize common file and folder types.
+- Drag and drop files, open project folders and individual text files, save changes and compare edits.
+- Use the built-in terminal and extend the app through its plugin API. See the [plugin guide](docs/plugins.md) for plugin and platform details.
 
-## From a local edit to a commit
+## Format roadmap
 
-FreeIDE highlights what changed since the last save, even for a single text file outside a repository.
+Dedicated PDF, Word, Excel, PowerPoint, image, audio/video, SQLite, log-analysis and archive viewers are future directions. They are not available features in the current release. Plain-text logs, JSON and CSV can be read as text. A dedicated table or database viewer is not included.
 
-The [Git plugin](https://github.com/Free-IDE/Plugin-Git) brings working tree changes, staged edits and past commits into the same tab strip as the source. Diffs appear side by side or in a unified view. The sidebar shows branch history as a commit graph, with controls for staging, committing and pushing changes.
+## Platforms
 
-![FreeIDE’s split Git diff with lines connecting corresponding changes across two revisions](docs/images/git-diff-en.png)
+Desktop release configuration covers Windows x86_64, Linux x86_64 and ARM64, and macOS x86_64 and ARM64. See the [download page](https://free-ide.github.io/FreeIDE/) and each release for the artifacts and system requirements actually published. Android, iOS and Web have build configuration and remain experimental targets. Configuration alone does not mean a platform is production-ready.
 
-## A workspace that adapts to your project
+## Download and use
 
-FreeIDE includes Maple Mono and eight themes. Interface scale and code size are independent, and both shortcuts and syntax rules are customizable. Native plugins extend the workspace with [file icons](https://github.com/Free-IDE/Plugin-MaterFileIcon), commands, panels and file handlers.
+Get a build for your operating system and processor from [GitHub Releases](https://github.com/Free-IDE/FreeIDE). Checksums are published with each release.
 
-FreeIDE targets Windows, macOS, Linux, Android and iOS. The screenshots show a Linux ARM64 development build with optional plugins. Features vary by platform and [release](https://github.com/Free-IDE/FreeIDE/releases). Native plugin support on Linux is experimental.
+The [user guide](docs/user-guide.md) covers opening files, previews, Git comparisons, settings and shortcuts. Read the [product overview](docs/product.en.md) · [产品说明](docs/product.md) for the intended audience, product boundaries and roadmap.
 
----
+## Plugins and development
 
-Built with [HuxerUI](https://github.com/HuxerUI/HuxerUI) and [Lib-CodeEditor](https://github.com/HuxerUI/Lib-CodeEditor). Licensed under [MIT](LICENSE).
+OmniFile retains its native plugin system. Plugins can provide file handlers, previews, icon themes, panels and other capabilities. Native plugins run inside the app process. Install plugins only from trusted sources, and match the operating system, processor architecture and SDK.
 
-[Build from source](docs/build.md) · [Plugin development](docs/plugins.md#develop-a-plugin) · [Issues](https://github.com/Free-IDE/FreeIDE/issues) · [Third-party notices](THIRD_PARTY_NOTICES)
+- [Available plugins and installation](docs/plugins.md)
+- [Build and development guide](docs/build.md)
+- [Plugin API](plugin-sdk/README.md)
+
+## Build
+
+Clone the repository and initialize its submodules:
+
+```sh
+git clone --recurse-submodules https://github.com/Free-IDE/FreeIDE.git
+cd FreeIDE
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel 2
+```
+
+See the [build guide](docs/build.md) for dependencies, SDK setup and platform-specific steps. Source code is licensed under MIT. Third-party dependencies and assets are listed in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES).

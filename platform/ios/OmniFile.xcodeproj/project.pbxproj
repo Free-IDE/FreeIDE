@@ -25,11 +25,11 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		000000000000000000000200 /* FreeIDE.app */ = {
+		000000000000000000000200 /* OmniFile.app */ = {
 			isa = PBXFileReference;
 			explicitFileType = wrapper.application;
 			includeInIndex = 0;
-			path = "FreeIDE.app";
+			path = "OmniFile.app";
 			sourceTree = BUILT_PRODUCTS_DIR;
 		};
 		000000000000000000000201 /* main.mm */ = {
@@ -141,7 +141,7 @@
 		000000000000000000000403 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				000000000000000000000200 /* FreeIDE.app */,
+				000000000000000000000200 /* OmniFile.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -158,7 +158,7 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		000000000000000000000500 /* FreeIDE */ = {
+		000000000000000000000500 /* OmniFile */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 000000000000000000000702;
 			buildPhases = (
@@ -170,12 +170,12 @@
 			);
 			buildRules = ();
 			dependencies = ();
-			name = FreeIDE;
+			name = OmniFile;
 			packageProductDependencies = (
 				000000000000000000000901 /* HuxerUILibraries */,
 			);
-			productName = "FreeIDE";
-			productReference = 000000000000000000000200 /* FreeIDE.app */;
+			productName = "OmniFile";
+			productReference = 000000000000000000000200 /* OmniFile.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -208,7 +208,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				000000000000000000000500 /* FreeIDE */,
+				000000000000000000000500 /* OmniFile */,
 			);
 		};
 /* End PBXProject section */

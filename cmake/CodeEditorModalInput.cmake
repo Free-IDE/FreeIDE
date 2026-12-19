@@ -9,7 +9,7 @@ execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse HEAD
     OUTPUT_VARIABLE freeide_editor_head OUTPUT_STRIP_TRAILING_WHITESPACE
     COMMAND_ERROR_IS_FATAL ANY)
 if (NOT freeide_editor_head STREQUAL freeide_editor_base)
-    message(FATAL_ERROR "FreeIDE's CodeEditor patch requires ${freeide_editor_base}; "
+    message(FATAL_ERROR "OmniFile's CodeEditor patch requires ${freeide_editor_base}; "
         "'${freeide_codeeditor_source_dir}' is at ${freeide_editor_head}.")
 endif ()
 set(freeide_editor_patch_hashes "")
@@ -22,7 +22,7 @@ string(SHA256 freeide_editor_key
     "${freeide_editor_base}|${freeide_editor_patch_hashes}|${freeide_editor_helper_sha}")
 set(freeide_editor_copy "${CMAKE_BINARY_DIR}/freeide-codeeditor/${freeide_editor_key}/Lib-CodeEditor")
 set(freeide_editor_stamp "${freeide_editor_copy}/.freeide-patch")
-# An in-repository build must not let git apply discover the enclosing FreeIDE
+# An in-repository build must not let git apply discover the enclosing OmniFile
 # repository: Git otherwise skips paths relative to that repository's subdirectory.
 cmake_path(GET freeide_editor_copy PARENT_PATH freeide_editor_apply_ceiling)
 file(MAKE_DIRECTORY "${freeide_editor_apply_ceiling}")

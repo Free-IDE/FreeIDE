@@ -1,25 +1,25 @@
-# FreeIDE side panel example
+# OmniFile side panel example
 
-This standalone native plugin contributes **Left counter** and **Right counter** to the FreeIDE workbench. Each mount owns an independent counter. Use **Add one** and **Reset** to exercise native HuxerUI controls. The package declares two factories at the same extension point and demonstrates the default glyph on the right panel.
+This standalone native plugin contributes **Left counter** and **Right counter** to the OmniFile workbench. Each mount owns an independent counter. Use **Add one** and **Reset** to exercise native HuxerUI controls. The package declares two factories at the same extension point and demonstrates the default glyph on the right panel.
 
-Build the `FreeIDE-plugin-sdk` target in the FreeIDE app's existing CMake build directory to publish the host headers and C++ ABI stamp. On Android, use the CMake build directory for the matching ABI and configuration. The SDK target also publishes the Android shared runtime needed at link time.
+Build the `OmniFile-plugin-sdk` target in the OmniFile app's existing CMake build directory to publish the host headers and C++ ABI stamp. On Android, use the CMake build directory for the matching ABI and configuration. The SDK target also publishes the Android shared runtime needed at link time.
 
 ## Windows x64
 
-Run from the FreeIDE repository root. Use CMake 3.24 or newer and the same MSVC-ABI toolchain, shared HuxerUI SDK, and configuration as the host.
+Run from the OmniFile repository root. Use CMake 3.24 or newer and the same MSVC-ABI toolchain, shared HuxerUI SDK, and configuration as the host.
 
 ```powershell
 cmake -S plugins/side_panel -B build/windows-side-panel `
   -G "Visual Studio 17 2022" -A x64 `
   -DHUXERUI_HOME=C:/path/to/huxerui-sdk `
-  -DFREEIDE_PLUGIN_SDK="$PWD/build/windows/plugin-sdk/FreeIDE/Release"
+  -DFREEIDE_PLUGIN_SDK="$PWD/build/windows/plugin-sdk/OmniFile/Release"
 cmake --build build/windows-side-panel --config Release --target freeide-side-panel-package
 ```
 
 Create the distribution bundle with the Windows SDK's native tool:
 
 ```powershell
-& "$PWD/build/windows/plugin-sdk/FreeIDE/Release/hpk.exe" bundle `
+& "$PWD/build/windows/plugin-sdk/OmniFile/Release/hpk.exe" bundle `
   build/windows-side-panel/packages/freeide-side-panel/Release --output side-panel-windows.hpk
 ```
 
@@ -33,7 +33,7 @@ cmake -S plugins/side_panel -B build/android-side-panel -G Ninja \
   -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-23 -DANDROID_STL=c++_shared \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo \
   -DHUXERUI_HOME=/path/to/huxerui-sdk \
-  -DFREEIDE_PLUGIN_SDK=/path/to/android-cmake-build/plugin-sdk/FreeIDE/RelWithDebInfo
+  -DFREEIDE_PLUGIN_SDK=/path/to/android-cmake-build/plugin-sdk/OmniFile/RelWithDebInfo
 cmake --build build/android-side-panel --target freeide-side-panel-package
 ```
 
@@ -48,7 +48,7 @@ On Windows, use the SDK's `hpk.exe`. To target `x86_64`, use that ABI and the co
 
 ## Install and try it
 
-The generated package directory uses native schema-1 `plugin.json`; the distribution bundle has root `bundle.json`. FreeIDE 0.2.0 does not accept old `.fpk` archives; rebuild with the matching SDK.
+The generated package directory uses native schema-1 `plugin.json`; the distribution bundle has root `bundle.json`. OmniFile 0.2.0 does not accept old `.fpk` archives; rebuild with the matching SDK.
 
 Open **File actions → Plugins → Install plugin…**, choose the `.hpk` bundle for your platform, and approve it. Open both counters and increment each independently. Disable or remove the package with a panel open to exercise detachment.
 

@@ -1,23 +1,23 @@
 :root {
   color-scheme: light dark;
-  --page: #faf8fc;
+  --page: #f5f9fb;
   --surface: #ffffff;
-  --text: #25202d;
-  --muted: #574f62;
-  --accent: #60429b;
-  --border: #d5cddd;
-  --notice: #f3ecfa;
+  --text: #122c4c;
+  --muted: #435974;
+  --accent: #096574;
+  --border: #d9e4ec;
+  --notice: #e5f7f7;
   font: 100%/1.65 system-ui, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --page: #19161e;
-    --surface: #231e2b;
-    --text: #f0eaf6;
-    --muted: #c3b9ce;
-    --accent: #d1baff;
-    --border: #554860;
-    --notice: #2e233d;
+    --page: #0b1726;
+    --surface: #102237;
+    --text: #f4faff;
+    --muted: #b5c9dc;
+    --accent: #4aded1;
+    --border: #304559;
+    --notice: #112e40;
   }
 }
 * { box-sizing: border-box; }
@@ -32,7 +32,18 @@ nav a, .downloads a { display: inline-block; min-block-size: 2.75rem; padding-bl
 :where(a, pre):focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
 .skip-link:not(:focus) { position: absolute; clip-path: inset(50%); inline-size: 1px; block-size: 1px; overflow: hidden; white-space: nowrap; }
 .skip-link:focus { position: fixed; inset-block-start: 1rem; inset-inline-start: 1rem; z-index: 1; padding: .6rem 1rem; background: var(--surface); }
-h1 { margin-block: 1.5rem 1rem; font-size: clamp(2rem, 5vw, 3.25rem); line-height: 1.2; }
+h1 { margin: .4rem 0 1.5rem; font-size: clamp(3rem, 8vw, 6.5rem); letter-spacing: -.055em; line-height: .98; }
+.hero { display: flex; align-items: center; justify-content: space-between; gap: 2rem; padding-block: 2rem; }
+.hero > img { width: min(28vw, 16rem); height: auto; margin-inline: 5%; }
+.eyebrow { color: var(--accent); font-weight: 700; letter-spacing: .08em; }
+.cta { display: inline-block; padding: .8rem 1.3rem; margin: .6rem 1.25rem .6rem 0; background: var(--accent); color: var(--page); border-radius: .65rem; text-decoration: none; font-weight: 650; }
+.features { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1rem; margin-bottom: 2rem; }
+article { background: var(--surface); border: 1px solid var(--border); border-radius: 1rem; padding: 1.4rem; }
+article h3 { margin: 0; color: var(--accent); }
+@media (max-width: 45rem) {
+  .hero > img { display: none; }
+  .hero { margin-top: 0; padding-block: 1rem; }
+}
 h2 { margin-block: 0 1rem; font-size: 1.65rem; }
 h3 { margin-block: 2rem .75rem; }
 p, li { overflow-wrap: anywhere; }

@@ -34,9 +34,9 @@ jobs:
           from pathlib import Path
 
           cmake_text = Path('CMakeLists.txt').read_text(encoding='utf-8')
-          ver_match = re.search(r'project\(\s*FreeIDE\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)\b', cmake_text)
+          ver_match = re.search(r'project\(\s*OmniFile\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)\b', cmake_text)
           if not ver_match:
-              raise SystemExit('Could not locate FreeIDE VERSION in CMakeLists.txt')
+              raise SystemExit('Could not locate OmniFile VERSION in CMakeLists.txt')
           version = ver_match.group(1)
 
           tag = os.environ['GITHUB_REF_NAME']
@@ -46,7 +46,7 @@ jobs:
           if tag_match is None:
               raise SystemExit('Release tags must be vX.Y.Z or vX.Y.Z-prerelease')
           if tag_match.group(1) != version:
-              raise SystemExit(f'Tag base version {tag_match.group(1)} does not match FreeIDE VERSION {version}')
+              raise SystemExit(f'Tag base version {tag_match.group(1)} does not match OmniFile VERSION {version}')
           prerelease = tag_match.group(5)
           if prerelease and any(part.isdigit() and len(part) > 1 and part.startswith('0')
                                 for part in prerelease.split('.')):
@@ -79,7 +79,7 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          pattern: FreeIDE-*
+          pattern: OmniFile-*
           path: dist
           merge-multiple: true
 
@@ -93,21 +93,21 @@ jobs:
 
           version = os.environ['RELEASE_VERSION']
           expected = {
-              f'FreeIDE-{version}-windows-x86_64-setup.exe',
-              f'FreeIDE-{version}-windows-x86_64.zip',
-              f'FreeIDE-{version}-linux-x86_64.tar.xz',
-              f'FreeIDE-{version}-linux-x86_64.AppImage',
-              f'FreeIDE-{version}-linux-amd64.deb',
-              f'FreeIDE-{version}-linux-arm64.tar.xz',
-              f'FreeIDE-{version}-linux-arm64.AppImage',
-              f'FreeIDE-{version}-linux-arm64.deb',
-              f'FreeIDE-{version}-linux-aarch64.rpm',
-              f'FreeIDE-{version}-macos-x86_64.dmg',
-              f'FreeIDE-{version}-macos-x86_64.tar.xz',
-              f'FreeIDE-{version}-linux-x86_64.rpm',
-              f'FreeIDE-{version}-macos-arm64.dmg',
-              f'FreeIDE-{version}-macos-arm64.tar.xz',
-              f'FreeIDE-plugin-sdk-{version}-windows-x86_64.zip',
+              f'OmniFile-{version}-windows-x86_64-setup.exe',
+              f'OmniFile-{version}-windows-x86_64.zip',
+              f'OmniFile-{version}-linux-x86_64.tar.xz',
+              f'OmniFile-{version}-linux-x86_64.AppImage',
+              f'OmniFile-{version}-linux-amd64.deb',
+              f'OmniFile-{version}-linux-arm64.tar.xz',
+              f'OmniFile-{version}-linux-arm64.AppImage',
+              f'OmniFile-{version}-linux-arm64.deb',
+              f'OmniFile-{version}-linux-aarch64.rpm',
+              f'OmniFile-{version}-macos-x86_64.dmg',
+              f'OmniFile-{version}-macos-x86_64.tar.xz',
+              f'OmniFile-{version}-linux-x86_64.rpm',
+              f'OmniFile-{version}-macos-arm64.dmg',
+              f'OmniFile-{version}-macos-arm64.tar.xz',
+              f'OmniFile-plugin-sdk-{version}-windows-x86_64.zip',
           }
           directory = Path('dist')
           actual = {path.name for path in directory.iterdir()}
@@ -130,7 +130,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          args=(--verify-tag --draft --title "FreeIDE $GITHUB_REF_NAME" --generate-notes)
+          args=(--verify-tag --draft --title "OmniFile $GITHUB_REF_NAME" --generate-notes)
           if [ "$PRERELEASE" = "true" ]; then
             args+=(--prerelease)
           fi

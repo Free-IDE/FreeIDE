@@ -1,4 +1,4 @@
-"""Check private CodeEditor staging, including a build below the FreeIDE Git root.
+"""Check private CodeEditor staging, including a build below the OmniFile Git root.
 
 Run: python3 cmake/patches/check_modal_input.py /path/to/pinned/Lib-CodeEditor
 The checkout can contain local first-party edits; staging must ignore and preserve them.

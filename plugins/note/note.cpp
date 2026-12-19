@@ -4,17 +4,18 @@
 #include <string_view>
 
 static_assert(std::string_view(huxerui::pluginkit::detail::CppAbi) == FREEIDE_EXPECTED_PLUGIN_ABI,
-              "Build with the configuration and C++ ABI of the published FreeIDE plugin SDK");
+              "Build with the configuration and C++ ABI of the published OmniFile plugin SDK");
 
 namespace {
 
 class NoteHandler final : public freeide::plugins::FileHandler {
 public:
     std::optional<std::string> OpenText(const std::string&, const std::string& bytes) override {
-        constexpr std::string_view lf_header = "FreeIDE Note v1\n";
-        constexpr std::string_view crlf_header = "FreeIDE Note v1\r\n";
-        if (bytes.starts_with(lf_header)) return bytes.substr(lf_header.size());
-        if (bytes.starts_with(crlf_header)) return bytes.substr(crlf_header.size());
+        // Accept existing v1 notes written before the rename.
+        for (std::string_view header : {"OmniFile Note v1\n", "OmniFile Note v1\r\n",
+                                        "FreeIDE Note v1\n", "FreeIDE Note v1\r\n"}) {
+            if (bytes.starts_with(header)) return bytes.substr(header.size());
+        }
         return std::nullopt;
     }
 };

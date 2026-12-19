@@ -241,7 +241,7 @@ void RegisterFilePluginContracts(hpk::PluginManager& manager) {
 void ValidateFilePlugin(const hpk::PackageInfo& package) {
   if (std::ranges::find(package.execution_modes, hpk::ExecutionMode::InProcess) == package.execution_modes.end() ||
       package.extensions.empty()) {
-    throw std::invalid_argument("Choose a native FreeIDE plugin package.");
+    throw std::invalid_argument("Choose a native OmniFile plugin package.");
   }
   std::set<std::string> panel_ids;
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS

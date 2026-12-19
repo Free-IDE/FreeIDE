@@ -28,7 +28,7 @@ function(huxerui_configure_linux_project_package target_name install_component)
     endif ()
     if (HUXERUI_LINUX_SYSTEM_PACKAGE)
         file(READ "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/package/${target_name}.desktop.in" desktop_entry)
-        string(REGEX REPLACE "(^|\n)Exec=[^\n]*" "\\1Exec=/${package_directory}/bin/$<TARGET_FILE_NAME:${target_name}>"
+        string(REGEX REPLACE "(^|\n)Exec=[^\n]*" "\\1Exec=/${package_directory}/bin/$<TARGET_FILE_NAME:${target_name}> %f"
                 desktop_entry "${desktop_entry}")
         string(REGEX REPLACE "(^|\n)Icon=[^\n]*" "\\1Icon=freeide" desktop_entry "${desktop_entry}")
         string(CONFIGURE "${desktop_entry}" desktop_entry @ONLY)
@@ -39,11 +39,11 @@ function(huxerui_configure_linux_project_package target_name install_component)
                 RENAME freeide.svg COMPONENT "${install_component}")
         file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/huxerui-package/LinuxCPack.cmake" CONTENT [=[
 set(CPACK_PACKAGE_NAME "freeide")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "FreeIDE")
-set(CPACK_PACKAGE_DESCRIPTION "FreeIDE code editor")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "OmniFile")
+set(CPACK_PACKAGE_DESCRIPTION "OmniFile — Universal File Viewer")
 set(CPACK_PACKAGING_INSTALL_PREFIX "/")
 set(CPACK_PACKAGE_RELOCATABLE OFF)
-set(CPACK_PACKAGE_CONTACT "FreeIDE contributors")
+set(CPACK_PACKAGE_CONTACT "OmniFile contributors")
 # Skia loads GLES dynamically; ELF dependency scanning cannot infer this library.
 set(CPACK_DEBIAN_PACKAGE_DEPENDS "libgtk-4-1 (>= 4.14), librsvg2-common, libgles2")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
@@ -63,7 +63,7 @@ set(CPACK_PRE_BUILD_SCRIPTS "@CMAKE_CURRENT_FUNCTION_LIST_DIR@/package/rpm_depen
             set(notice_directory "${CMAKE_CURRENT_SOURCE_DIR}/../..")
         endif ()
         if (NOT EXISTS "${notice_directory}/LICENSE" OR NOT EXISTS "${notice_directory}/THIRD_PARTY_NOTICES")
-            message(FATAL_ERROR "Linux system packages require LICENSE and THIRD_PARTY_NOTICES in the extracted FreeIDE app root")
+            message(FATAL_ERROR "Linux system packages require LICENSE and THIRD_PARTY_NOTICES in the extracted OmniFile app root")
         endif ()
         install(FILES "${notice_directory}/LICENSE" "${notice_directory}/THIRD_PARTY_NOTICES"
                 DESTINATION usr/share/doc/freeide COMPONENT "${install_component}")

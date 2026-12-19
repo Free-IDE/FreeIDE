@@ -25,7 +25,7 @@ constexpr std::string_view kAppName =
 #ifdef FREEIDE_APP_NAME
     FREEIDE_APP_NAME;
 #else
-    "FreeIDE";
+    "OmniFile";
 #endif
 
 constexpr std::string_view kAppVersion = FREEIDE_APP_VERSION;
@@ -68,7 +68,7 @@ std::string ProgramName(int argc, const char* const* argv) {
 
 void PrintHelp(std::ostream& out, std::string_view program, CliLocale locale) {
   const bool zh = locale == CliLocale::Zh;
-  out << kAppName << ' ' << kAppVersion << (zh ? " - 源码与文本编辑器\n\n" : " - Source and text editor\n\n")
+  out << kAppName << ' ' << kAppVersion << (zh ? " - 通用文件查看器\n\n" : " - Universal File Viewer\n\n")
       << (zh ? "用法:\n" : "Usage:\n")
       << "  " << program << (zh ? "                           启动图形界面\n" : "                           Launch the GUI\n")
       << "  " << program << " [--lang <en|zh>] <command> [args]\n\n"

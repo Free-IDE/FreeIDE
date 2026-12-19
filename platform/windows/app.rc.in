@@ -12,7 +12,7 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "FileDescription", "@FREEIDE_APP_NAME@"
+            VALUE "FileDescription", "@FREEIDE_APP_NAME@ - Universal File Viewer"
             VALUE "FileVersion", "@PROJECT_VERSION@"
             VALUE "ProductName", "@FREEIDE_APP_NAME@"
             VALUE "ProductVersion", "@PROJECT_VERSION@"

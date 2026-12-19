@@ -5,7 +5,7 @@
 #include <string_view>
 
 static_assert(std::string_view(huxerui::pluginkit::detail::CppAbi) == FREEIDE_EXPECTED_PLUGIN_ABI,
-              "Build with the configuration and C++ ABI of the published FreeIDE plugin SDK");
+              "Build with the configuration and C++ ABI of the published OmniFile plugin SDK");
 
 namespace {
 

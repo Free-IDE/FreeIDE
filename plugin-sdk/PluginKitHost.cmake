@@ -1,5 +1,5 @@
 if (CMAKE_VERSION VERSION_LESS 3.24)
-    message(FATAL_ERROR "FreeIDE's plugin integration requires CMake 3.24 or later")
+    message(FATAL_ERROR "OmniFile's plugin integration requires CMake 3.24 or later")
 endif ()
 
 include(FetchContent)
@@ -19,15 +19,15 @@ FetchContent_MakeAvailable(freeide_pluginkit)
 # Register the Android Java module in HuxerUI's library graph. The Gradle shell
 # includes that module along with the Java halves of the other HuxerUI libraries.
 if (ANDROID OR HUXERUI_LIBRARY_GRAPH_ONLY)
-    huxerui_use_library(FreeIDE TARGET HuxerUI::PluginKit)
+    huxerui_use_library(OmniFile TARGET HuxerUI::PluginKit)
 endif ()
 if (HUXERUI_LIBRARY_GRAPH_ONLY)
     return()
 endif ()
 
 if (ANDROID)
-    hpk_use_runtime(FreeIDE)
-    # FreeIDE publishes only handwritten contracts. Compile upstream's ABI probe
+    hpk_use_runtime(OmniFile)
+    # OmniFile publishes only handwritten contracts. Compile upstream's ABI probe
     # with the NDK and extract its stamp without building or running native hpk.
     add_executable(hpk-abi-stamp EXCLUDE_FROM_ALL "${freeide_pluginkit_SOURCE_DIR}/src/abi_stamp.cpp")
     target_link_libraries(hpk-abi-stamp PRIVATE HuxerUI::PluginKit)
@@ -35,7 +35,7 @@ if (ANDROID)
 else ()
     # The desktop project also defines a worker and developer tools.
     set_property(DIRECTORY "${freeide_pluginkit_SOURCE_DIR}" PROPERTY EXCLUDE_FROM_ALL TRUE)
-    target_link_libraries(FreeIDE PRIVATE HuxerUI::PluginKit)
+    target_link_libraries(OmniFile PRIVATE HuxerUI::PluginKit)
 endif ()
 if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND MSVC
         AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 19
@@ -46,23 +46,23 @@ if (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND MSVC
 endif ()
 
 _hpk_package_target(freeide_plugin_target)
-_hpk_set_abi(FreeIDE)
-target_compile_definitions(FreeIDE PRIVATE FREEIDE_HAS_PLUGINKIT=1
+_hpk_set_abi(OmniFile)
+target_compile_definitions(OmniFile PRIVATE FREEIDE_HAS_PLUGINKIT=1
     FREEIDE_PLUGIN_TARGET="${freeide_plugin_target}")
-target_include_directories(FreeIDE PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
+target_include_directories(OmniFile PRIVATE "${CMAKE_CURRENT_LIST_DIR}")
 
 set(pluginkit_license "${freeide_pluginkit_SOURCE_DIR}/LICENSE")
 if (WIN32)
-    add_custom_command(TARGET FreeIDE POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:HuxerUI::huxerui>" "$<TARGET_FILE_DIR:FreeIDE>"
+    add_custom_command(TARGET OmniFile POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:HuxerUI::huxerui>" "$<TARGET_FILE_DIR:OmniFile>"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${pluginkit_license}"
-            "$<TARGET_FILE_DIR:FreeIDE>/LICENSE-Lib-PluginKit.txt"
+            "$<TARGET_FILE_DIR:OmniFile>/LICENSE-Lib-PluginKit.txt"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "${freeide_pluginkit_SOURCE_DIR}/prebuilt/hpk/THIRD_PARTY_NOTICES.txt"
-            "$<TARGET_FILE_DIR:FreeIDE>/THIRD_PARTY_NOTICES-PluginKit.txt"
+            "$<TARGET_FILE_DIR:OmniFile>/THIRD_PARTY_NOTICES-PluginKit.txt"
         VERBATIM)
     if (HUXERUI_PACKAGE)
-        get_target_property(app_install_component FreeIDE HUXERUI_APPLICATION_INSTALL_COMPONENT)
+        get_target_property(app_install_component OmniFile HUXERUI_APPLICATION_INSTALL_COMPONENT)
         install(FILES "${pluginkit_license}" DESTINATION . RENAME LICENSE-Lib-PluginKit.txt
             COMPONENT "${app_install_component}")
         install(FILES "${freeide_pluginkit_SOURCE_DIR}/prebuilt/hpk/THIRD_PARTY_NOTICES.txt"
@@ -73,7 +73,7 @@ endif ()
 # The SDK carries public contracts, the target ABI stamp, and upstream's native
 # bundler. Extract a cross-compiled ABI from the target binary so its compiler
 # determines the stamp without running the target executable.
-set(sdk_directory "${CMAKE_CURRENT_BINARY_DIR}/plugin-sdk/FreeIDE/$<CONFIG>")
+set(sdk_directory "${CMAKE_CURRENT_BINARY_DIR}/plugin-sdk/OmniFile/$<CONFIG>")
 if (CMAKE_CROSSCOMPILING)
     set(stamp_script "${CMAKE_CURRENT_LIST_DIR}/ReadPluginKitAbi.cmake")
     set(stamp_command "${CMAKE_COMMAND}" "-DABI_BINARY=$<TARGET_FILE:hpk-abi-stamp>"
@@ -121,7 +121,7 @@ else ()
     endforeach ()
     set(sdk_tool_files "${sdk_tool_directory}/${sdk_tool_name}" "${sdk_tool_directory}/hpk.sources")
 endif ()
-add_custom_target(FreeIDE-plugin-sdk
+add_custom_target(OmniFile-plugin-sdk
     ${runtime_sdk_commands}
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
         ${sdk_tool_files}

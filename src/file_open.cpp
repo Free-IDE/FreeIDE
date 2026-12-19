@@ -121,7 +121,7 @@ class MappedInput {
     data_ = MAP_FAILED;
   }
 
-  int fd_ = memfd_create("FreeIDE-source", MFD_CLOEXEC);
+  int fd_ = memfd_create("OmniFile-source", MFD_CLOEXEC);
   std::size_t size_;
   void* data_ = MAP_FAILED;
 };

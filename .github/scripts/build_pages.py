@@ -1,4 +1,4 @@
-"""Build the FreeIDE download site and signed Linux repositories."""
+"""Build the OmniFile download site and signed Linux repositories."""
 
 import argparse
 import hashlib
@@ -85,11 +85,17 @@ def collect_releases(repository, releases, directory):
         assets = {asset["name"] for asset in release["assets"]}
         if len(assets) != len(release["assets"]):
             raise ValueError(f"Duplicate assets in {release['tag_name']}")
-        expected = {f"FreeIDE-{version}-{suffix}" for suffix in LABELS}
+        # Keep original URLs and checksums for releases published before the rename.
+        brands = {brand for brand in ("OmniFile", "FreeIDE")
+                  if any(f"{brand}-{version}-{suffix}" in assets for suffix in LABELS)}
+        if len(brands) > 1:
+            raise ValueError(f"Mixed product names in release: {version}")
+        brand = next(iter(brands), "OmniFile")
+        expected = {f"{brand}-{version}-{suffix}" for suffix in LABELS}
         visible = sorted(assets & expected)
         if not visible:
-            raise ValueError(f"Stable release has no recognized FreeIDE assets: {version}")
-        native = {f"FreeIDE-{version}-linux-amd64.deb", f"FreeIDE-{version}-linux-x86_64.rpm"}
+            raise ValueError(f"Stable release has no recognized OmniFile assets: {version}")
+        native = {f"{brand}-{version}-linux-amd64.deb", f"{brand}-{version}-linux-x86_64.rpm"}
         if assets & native and not native <= assets:
             raise ValueError(f"Incomplete deb/rpm release: {version}")
         if "SHA256SUMS" not in assets:
@@ -119,13 +125,15 @@ def render_site(repository, base_url, releases, output, fingerprint):
         release = releases[0]
         version = release["tag_name"][1:]
         status = f"最新稳定版：v{version}。请先核对同一 Release 的 SHA256SUMS。"
-        order = list(LABELS.keys())
+        if release["downloads"][0].startswith("FreeIDE-"):
+            status += " 此版本发布于更名前，下载文件和应用仍使用旧名称 FreeIDE。"
+        order = list(LABELS)
         sorted_downloads = sorted(
             release["downloads"],
-            key=lambda n: order.index(n.removeprefix(f"FreeIDE-{version}-")),
+            key=lambda n: order.index(n.split("-", 2)[2]),
         )
         for name in sorted_downloads:
-            label = LABELS[name.removeprefix(f"FreeIDE-{version}-")]
+            label = LABELS[name.split("-", 2)[2]]
             url = f"https://github.com/{repository}/releases/download/v{version}/{quote(name)}"
             cards.append(
                 f'<li><a href="{html.escape(url, quote=True)}">'

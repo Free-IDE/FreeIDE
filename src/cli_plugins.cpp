@@ -109,7 +109,7 @@ Task<void> RunCommand(Command command, std::string operand, std::ostream& out, b
   std::optional<std::string> installed_digest;
   if (command == Command::Update) {
     if (existing == installed.end()) throw std::runtime_error("Plugin is not installed: " + package.id);
-    if (existing->pending_upgrade) throw std::runtime_error("Launch FreeIDE to apply the pending update first");
+    if (existing->pending_upgrade) throw std::runtime_error("Launch OmniFile to apply the pending update first");
     installed_digest = existing->package.digest;
   } else if (existing != installed.end() && existing->package.digest != package.digest) {
     throw std::runtime_error("Plugin already installed. Use " + std::string(kPluginUpdate) + ".");
@@ -117,7 +117,7 @@ Task<void> RunCommand(Command command, std::string operand, std::ostream& out, b
   const auto result = co_await CommitFilePlugin(std::move(manager), source, *inspection.approval, std::move(installed_digest));
   out << package.id << '\t' << package.version << '\n';
   if (result == hpk::UpgradeStatus::RestartRequired) {
-    out << (chinese ? "打开 FreeIDE 以应用插件更新。\n" : "Launch FreeIDE to apply the plugin update.\n");
+    out << (chinese ? "打开 OmniFile 以应用插件更新。\n" : "Launch OmniFile to apply the plugin update.\n");
   }
 }
 
@@ -128,7 +128,7 @@ Task<void> RunPluginTask(CliRuntime& runtime, Command command, std::string opera
     out.flush();
     exit_code = out ? 0 : 1;
   } catch (const std::exception& error) {
-    err << "FreeIDE plugin: " << error.what() << '\n';
+    err << "OmniFile plugin: " << error.what() << '\n';
   }
   runtime.RequestShutdown();
 }
@@ -148,8 +148,8 @@ int HandleCliPlugin(const std::vector<std::string_view>& args, std::ostream& out
     command = args[1] == "install" ? Command::Install : Command::Update;
     operand = args[2];
   } else {
-    err << "FreeIDE " << kPluginList << '\n' << "FreeIDE " << kPluginBrowse << '\n'
-        << "FreeIDE " << kPluginInstall << '\n' << "FreeIDE " << kPluginUpdate << '\n';
+    err << "OmniFile " << kPluginList << '\n' << "OmniFile " << kPluginBrowse << '\n'
+        << "OmniFile " << kPluginInstall << '\n' << "OmniFile " << kPluginUpdate << '\n';
     return 2;
   }
 
@@ -159,7 +159,7 @@ int HandleCliPlugin(const std::vector<std::string_view>& args, std::ostream& out
     CliRuntime runtime;
     runtime.Run(application, RunPluginTask(runtime, command, std::move(operand), out, err, chinese, exit_code));
   } catch (const std::exception& error) {
-    err << "FreeIDE plugin: " << error.what() << '\n';
+    err << "OmniFile plugin: " << error.what() << '\n';
   }
   return exit_code;
 }

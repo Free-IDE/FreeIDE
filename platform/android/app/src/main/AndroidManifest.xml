@@ -9,7 +9,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
-        <!-- FreeIDE approves plugins for in-process execution only. -->
+        <!-- OmniFile approves plugins for in-process execution only. -->
         <service android:name="org.huxerui.lib.pluginkit.WorkerService$Slot0" tools:node="remove" />
         <service android:name="org.huxerui.lib.pluginkit.WorkerService$Slot1" tools:node="remove" />
         <service android:name="org.huxerui.lib.pluginkit.WorkerService$Slot2" tools:node="remove" />

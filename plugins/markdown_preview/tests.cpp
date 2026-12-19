@@ -44,7 +44,7 @@ void ParserCases() {
     Check(lines.blocks.size() == 1 && lines.blocks[0].runs.size() == 1 &&
           lines.blocks[0].runs[0].text == "first\nsecond", "Keep soft and explicit line breaks");
   }
-  const auto header = Parse("<p align=\"center\">\n<img src=\"logo.svg\" alt=\"\">\n</p>\n<h1 align=\"center\">FreeIDE</h1>\n<p align=\"center\"><strong>Code</strong><br>Review</p>");
+  const auto header = Parse("<p align=\"center\">\n<img src=\"logo.svg\" alt=\"\">\n</p>\n<h1 align=\"center\">OmniFile</h1>\n<p align=\"center\"><strong>Code</strong><br>Review</p>");
   Check(header.blocks.size() == 2 && header.blocks[0].kind == Kind::Heading && header.blocks[0].centered &&
         header.blocks[1].runs.front().style.strong && header.blocks[1].runs.back().text == "\nReview",
         "README header layout and line breaks");

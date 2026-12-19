@@ -1,4 +1,4 @@
-"""Package the FreeIDE plugin SDK from the CMake build used for the host app."""
+"""Package the OmniFile plugin SDK from the CMake build used for the host app."""
 
 import argparse
 import json
@@ -72,8 +72,8 @@ def find_host_build(preview, platform, version):
         plan_path = app / f"build/generated/huxerui/integration/release/{ANDROID_ABI}/app.json"
         plan = json.loads(require_file(plan_path).read_text(encoding="utf-8"))
         artifact = Path(plan.get("artifact", ""))
-        if (plan.get("schema") != 1 or plan.get("target") != "FreeIDE"
-                or plan.get("version") != version or artifact.name != "libFreeIDE.so"):
+        if (plan.get("schema") != 1 or plan.get("target") != "OmniFile"
+                or plan.get("version") != version or artifact.name != "libOmniFile.so"):
             raise RuntimeError(f"Invalid Android release app integration plan: {plan_path}")
         require_file(artifact)
 
@@ -84,7 +84,7 @@ def find_host_build(preview, platform, version):
     matches = []
     for path in sorted(caches):
         cache = read_cmake_cache(path)
-        if (cache.get("CMAKE_PROJECT_NAME") == "FreeIDE"
+        if (cache.get("CMAKE_PROJECT_NAME") == "OmniFile"
                 and cache.get("CMAKE_PROJECT_VERSION") == version
                 and cache.get("CMAKE_BUILD_TYPE") == config
                 and Path(cache.get("CMAKE_HOME_DIRECTORY", "")).resolve() == preview.resolve()
@@ -160,7 +160,7 @@ def package_sdk(sdk, platform, version, cache, dist):
     metadata = read_metadata(sdk, platform, version, cache)
 
     dist.mkdir(parents=True, exist_ok=True)
-    name = f"FreeIDE-plugin-sdk-{version}-{platform}"
+    name = f"OmniFile-plugin-sdk-{version}-{platform}"
     archive = dist / f"{name}.zip"
     with ZipFile(archive, "w", compression=ZIP_DEFLATED) as sdk_zip:
         for member, path in sorted(inputs.items()):
@@ -178,10 +178,10 @@ def main():
     version = read_app_version()
     build_dir, cache = find_host_build(REPO_ROOT, args.platform, version)
     _, config = TARGETS[args.platform]
-    print(f"Building FreeIDE-plugin-sdk in {build_dir} ({config})", flush=True)
+    print(f"Building OmniFile-plugin-sdk in {build_dir} ({config})", flush=True)
     subprocess.run([cache["CMAKE_COMMAND"], "--build", str(build_dir), "--config", config,
-                    "--target", "FreeIDE-plugin-sdk"], check=True)
-    sdk = build_dir / "plugin-sdk" / "FreeIDE" / config
+                    "--target", "OmniFile-plugin-sdk"], check=True)
+    sdk = build_dir / "plugin-sdk" / "OmniFile" / config
     archive = package_sdk(sdk, args.platform, version, cache, args.dist)
     print(f"Packaged {archive} ({archive.stat().st_size} bytes)")
 

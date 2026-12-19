@@ -1,4 +1,4 @@
-"""Package FreeIDE desktop artifacts (portable archives, installers, deb, rpm, AppImage)."""
+"""Package OmniFile desktop artifacts (portable archives, installers, deb, rpm, AppImage)."""
 
 import argparse
 import hashlib
@@ -21,9 +21,9 @@ PLATFORMS = ("linux-x86_64", "linux-arm64", "windows-x86_64", "macos-arm64", "ma
 
 def read_app_version():
     text = APP_CMAKE.read_text(encoding="utf-8")
-    match = re.search(r"project\(\s*FreeIDE\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)\b", text)
+    match = re.search(r"project\(\s*OmniFile\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)\b", text)
     if not match:
-        raise RuntimeError(f"Could not find FreeIDE VERSION in {APP_CMAKE}")
+        raise RuntimeError(f"Could not find OmniFile VERSION in {APP_CMAKE}")
     return match.group(1)
 
 
@@ -79,7 +79,7 @@ def package_linux(dist_dir, version, target):
     # 1. AppImage
     run_huxerui_package("linux", ["-f", "appimage"])
     appimage = find_single(linux_dist, "*.AppImage")
-    target_appimage = dist_dir / f"FreeIDE-{version}-{target}.AppImage"
+    target_appimage = dist_dir / f"OmniFile-{version}-{target}.AppImage"
     verify_binary(target, appimage)
     shutil.copy2(appimage, target_appimage)
     target_appimage.chmod(target_appimage.stat().st_mode | 0o111)
@@ -89,34 +89,34 @@ def package_linux(dist_dir, version, target):
         REPO_ROOT / ".huxerui" / "package" / "linux" / "release" / "staging",
         REPO_ROOT / ".huxerui" / "package" / "linux" / "release" / "AppDir",
     ]
-    staging = next((d for d in appdir_candidates if d.is_dir() and (d / "usr" / "bin" / "FreeIDE").is_file()), None)
+    staging = next((d for d in appdir_candidates if d.is_dir() and (d / "usr" / "bin" / "OmniFile").is_file()), None)
     if staging is None:
         # Reuse the AppImage payload; its system-library and ABI requirements still apply.
         import tempfile
         with tempfile.TemporaryDirectory(prefix="freeide-portable-") as tmp:
             subprocess.run([str(target_appimage), "--appimage-extract"], cwd=tmp, check=True)
             extracted = Path(tmp) / "squashfs-root"
-            verify_binary(target, extracted / "usr" / "bin" / "FreeIDE")
+            verify_binary(target, extracted / "usr" / "bin" / "OmniFile")
             copy_legal_files(extracted)
-            create_tar_xz(extracted, dist_dir / f"FreeIDE-{version}-{target}.tar.xz", f"FreeIDE-{version}-{target}")
+            create_tar_xz(extracted, dist_dir / f"OmniFile-{version}-{target}.tar.xz", f"OmniFile-{version}-{target}")
     else:
-        verify_binary(target, staging / "usr" / "bin" / "FreeIDE")
+        verify_binary(target, staging / "usr" / "bin" / "OmniFile")
         copy_legal_files(staging)
-        create_tar_xz(staging, dist_dir / f"FreeIDE-{version}-{target}.tar.xz", f"FreeIDE-{version}-{target}")
+        create_tar_xz(staging, dist_dir / f"OmniFile-{version}-{target}.tar.xz", f"OmniFile-{version}-{target}")
 
     # 2. deb
     run_huxerui_package("linux", ["-f", "deb"])
     deb = find_single(linux_dist, "*.deb")
     if subprocess.check_output(["dpkg-deb", "-f", deb, "Architecture"], text=True).strip() != deb_arch:
         raise RuntimeError(f"Unexpected Debian architecture for {target}")
-    shutil.copy2(deb, dist_dir / f"FreeIDE-{version}-linux-{deb_arch}.deb")
+    shutil.copy2(deb, dist_dir / f"OmniFile-{version}-linux-{deb_arch}.deb")
 
     # 3. rpm
     run_huxerui_package("linux", ["-f", "rpm"])
     rpm = find_single(linux_dist, "*.rpm")
     if subprocess.check_output(["rpm", "-qp", "--qf", "%{ARCH}", rpm], text=True).strip() != rpm_arch:
         raise RuntimeError(f"Unexpected RPM architecture for {target}")
-    shutil.copy2(rpm, dist_dir / f"FreeIDE-{version}-linux-{rpm_arch}.rpm")
+    shutil.copy2(rpm, dist_dir / f"OmniFile-{version}-linux-{rpm_arch}.rpm")
 
 
 def package_windows(dist_dir, version):
@@ -125,15 +125,15 @@ def package_windows(dist_dir, version):
 
     # 1. Windows EXE installer (WiX Burn Setup)
     setup_exe = find_single(win_dist, "*.exe")
-    shutil.copy2(setup_exe, dist_dir / f"FreeIDE-{version}-windows-x86_64-setup.exe")
+    shutil.copy2(setup_exe, dist_dir / f"OmniFile-{version}-windows-x86_64-setup.exe")
 
     # 2. Windows portable ZIP
     staging = REPO_ROOT / ".huxerui" / "package" / "windows" / "release" / "staging"
-    if not (staging / "FreeIDE.exe").is_file():
+    if not (staging / "OmniFile.exe").is_file():
         raise RuntimeError(f"Expected staged Windows portable directory at {staging}")
-    verify_binary("windows-x86_64", staging / "FreeIDE.exe")
+    verify_binary("windows-x86_64", staging / "OmniFile.exe")
     copy_legal_files(staging)
-    create_zip(staging, dist_dir / f"FreeIDE-{version}-windows-x86_64.zip", f"FreeIDE-{version}-windows-x86_64")
+    create_zip(staging, dist_dir / f"OmniFile-{version}-windows-x86_64.zip", f"OmniFile-{version}-windows-x86_64")
 
 
 def package_macos(dist_dir, version, target):
@@ -142,21 +142,21 @@ def package_macos(dist_dir, version, target):
 
     # 1. macOS DMG
     dmg = find_single(mac_dist, "*.dmg")
-    shutil.copy2(dmg, dist_dir / f"FreeIDE-{version}-{target}.dmg")
+    shutil.copy2(dmg, dist_dir / f"OmniFile-{version}-{target}.dmg")
 
     # 2. macOS portable tar.xz (.app bundle)
     staging = REPO_ROOT / ".huxerui" / "package" / "macos" / "release" / "staging"
-    app_bundle = staging / "FreeIDE.app"
+    app_bundle = staging / "OmniFile.app"
     if not app_bundle.is_dir():
-        raise RuntimeError(f"Expected staged FreeIDE.app at {app_bundle}")
-    verify_binary(target, app_bundle / "Contents" / "MacOS" / "FreeIDE")
+        raise RuntimeError(f"Expected staged OmniFile.app at {app_bundle}")
+    verify_binary(target, app_bundle / "Contents" / "MacOS" / "OmniFile")
     import tempfile
     with tempfile.TemporaryDirectory(prefix="freeide-macos-tar-") as tmp:
-        bundle_root = Path(tmp) / f"FreeIDE-{version}-{target}"
+        bundle_root = Path(tmp) / f"OmniFile-{version}-{target}"
         bundle_root.mkdir(parents=True)
-        shutil.copytree(app_bundle, bundle_root / "FreeIDE.app", symlinks=True)
+        shutil.copytree(app_bundle, bundle_root / "OmniFile.app", symlinks=True)
         copy_legal_files(bundle_root)
-        create_tar_xz(bundle_root, dist_dir / f"FreeIDE-{version}-{target}.tar.xz", f"FreeIDE-{version}-{target}")
+        create_tar_xz(bundle_root, dist_dir / f"OmniFile-{version}-{target}.tar.xz", f"OmniFile-{version}-{target}")
 
 
 def main():

@@ -1,19 +1,19 @@
 cmake_minimum_required(VERSION 3.24)
-project(FreeIDENotePlugin VERSION 0.1.0 LANGUAGES CXX)
+project(OmniFileNotePlugin VERSION 0.1.0 LANGUAGES CXX)
 
 if (NOT WIN32 OR NOT MSVC OR NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
-    message(FATAL_ERROR "The FreeIDE native plugin example requires Windows x64 with the MSVC ABI")
+    message(FATAL_ERROR "The OmniFile native plugin example requires Windows x64 with the MSVC ABI")
 endif ()
 
 set(HUXERUI_HOME "$ENV{HUXERUI_HOME}" CACHE PATH "HuxerUI SDK directory")
 find_package(HuxerUI CONFIG REQUIRED COMPONENTS shared HINTS "${HUXERUI_HOME}")
 
-set(FREEIDE_PLUGIN_SDK "" CACHE PATH "FreeIDE plugin SDK directory for the selected build configuration")
+set(FREEIDE_PLUGIN_SDK "" CACHE PATH "OmniFile plugin SDK directory for the selected build configuration")
 if (NOT EXISTS "${FREEIDE_PLUGIN_SDK}/PluginKit.cmake"
         OR NOT EXISTS "${FREEIDE_PLUGIN_SDK}/freeide_file_handler.h"
         OR NOT EXISTS "${FREEIDE_PLUGIN_SDK}/cpp-abi.txt"
         OR NOT EXISTS "${FREEIDE_PLUGIN_SDK}/LICENSE-Lib-PluginKit.txt")
-    message(FATAL_ERROR "Set FREEIDE_PLUGIN_SDK to the output of the FreeIDE-plugin-sdk target")
+    message(FATAL_ERROR "Set FREEIDE_PLUGIN_SDK to the output of the OmniFile-plugin-sdk target")
 endif ()
 include("${FREEIDE_PLUGIN_SDK}/PluginKit.cmake")
 

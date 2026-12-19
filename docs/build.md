@@ -1,8 +1,8 @@
-# Build FreeIDE
+# Build OmniFile
 
-[FreeIDE](../README.md) · [User guide](user-guide.md) · [Plugin development](plugins.md)
+[OmniFile](../README.md) · [User guide](user-guide.md) · [Plugin development](plugins.md)
 
-The `FreeIDE` CMake target in the repository root builds the app with HuxerUI 0.8.0. Use CMake 3.24 or later. Clone the editor submodule with the app.
+The `OmniFile` CMake target in the repository root builds the app with HuxerUI 0.8.0. Use CMake 3.24 or later. Clone the editor submodule with the app.
 
 ```sh
 git clone --recurse-submodules https://github.com/Free-IDE/FreeIDE.git
@@ -15,7 +15,7 @@ For an existing checkout, run `git submodule update --init --recursive`.
 
 [CI](../.github/workflows/ci.yml) validates the workflows and scripts before running the Linux C++ suite and [desktop packaging](../.github/workflows/desktop.yml). A version tag reuses that packaging workflow for releases. The [HTML preview](../.github/workflows/html-preview.yml) and standalone plugin repositories call the [plugin workflow](../.github/workflows/plugin.yml) on push or manual dispatch. Each job uploads its own artifacts for 14 days.
 
-The [desktop setup action](../.github/actions/setup-desktop/action.yml) selects the compiler and checks the host with `huxerui doctor`. FreeIDE uses the [CMake build system](https://github.com/HuxerUI/HuxerUI/blob/v0.8.0/docs/guide/getting-started.md#select-the-build-system). The [mcpp setup action](https://github.com/mcpp-community/setup-mcpp/tree/v1.0.1) is for the modules build, so desktop jobs skip mcpp and xlings.
+The [desktop setup action](../.github/actions/setup-desktop/action.yml) selects the compiler and checks the host with `huxerui doctor`. OmniFile uses the [CMake build system](https://github.com/HuxerUI/HuxerUI/blob/v0.8.0/docs/guide/getting-started.md#select-the-build-system). The [mcpp setup action](https://github.com/mcpp-community/setup-mcpp/tree/v1.0.1) is for the modules build, so desktop jobs skip mcpp and xlings.
 
 The app and the four native plugins use the same targets. On Linux and macOS, run `uname -m` before choosing an archive. Use `arm64` for `aarch64` or `arm64`, and `x86_64` for Intel or AMD x64. Install plugins matching the running app. The Windows SDK in [HuxerUI 0.8.0](https://github.com/HuxerUI/HuxerUI/releases/tag/v0.8.0) ships x64 only. Windows on ARM requires x64 emulation for both the app and its plugins.
 
@@ -43,7 +43,7 @@ CI unpacks the official archives under the runner's temporary directory and sets
 
 ### Plugin builds and checks
 
-The [plugin script](../.github/scripts/package_plugin.sh) builds only the host SDK export, then uses [PluginKit](https://github.com/HuxerUI/Lib-PluginKit) to bundle each native target with its notices. The SDK export skips the browser engine. The app packages include it. [Lib-Git](https://github.com/HuxerUI/Lib-Git) and [md4c](https://github.com/mity/md4c) versions are pinned in the corresponding plugin CMake projects. Keep the workflow reference and `host-ref` at the same published FreeIDE commit when updating standalone plugins.
+The [plugin script](../.github/scripts/package_plugin.sh) builds only the host SDK export, then uses [PluginKit](https://github.com/HuxerUI/Lib-PluginKit) to bundle each native target with its notices. The SDK export skips the browser engine. The app packages include it. [Lib-Git](https://github.com/HuxerUI/Lib-Git) and [md4c](https://github.com/mity/md4c) versions are pinned in the corresponding plugin CMake projects. Keep the workflow reference and `host-ref` at the same published OmniFile commit when updating standalone plugins.
 
 Run [actionlint](https://github.com/rhysd/actionlint/blob/v1.7.12/docs/install.md), [ShellCheck](https://github.com/koalaman/shellcheck#installing) and the offline tests from the repository root.
 
@@ -68,7 +68,7 @@ cmake -S . -B build/linux -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DFREEIDE_BUILD_TESTS=ON
 cmake --build build/linux --parallel 2
 ctest --test-dir build/linux --output-on-failure
-./build/linux/FreeIDE
+./build/linux/OmniFile
 ```
 
 Use `xvfb-run -a ctest --test-dir build/linux --output-on-failure` with Xvfb and xauth on a headless machine.
@@ -80,22 +80,22 @@ To try the Git and icon plugins, configure a separate build with the **shared** 
 ```sh
 cmake -S . -B build/plugins -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DFREEIDE_ENABLE_DESKTOP_PLUGINS=ON
-cmake --build build/plugins --parallel 2 --target FreeIDE FreeIDE-plugin-sdk
-export FREEIDE_PLUGIN_SDK="$PWD/build/plugins/plugin-sdk/FreeIDE/Release"
-./build/plugins/FreeIDE
+cmake --build build/plugins --parallel 2 --target OmniFile OmniFile-plugin-sdk
+export FREEIDE_PLUGIN_SDK="$PWD/build/plugins/plugin-sdk/OmniFile/Release"
+./build/plugins/OmniFile
 ```
 
 Use the exported SDK to [build and install a plugin](plugins.md). In a Linux container that blocks loading plugins via `/proc/self/fd`, add `-DFREEIDE_PLUGIN_FD_FALLBACK=ON` to the configure command.
 
 ### Check large-file performance
 
-On Linux, local files of at least 1 MiB use a private memory-backed mapping when available. FreeIDE reads and validates the source once before opening the editor, keeping the original revision independent of external overwrites. Unavailable mappings fall back to buffered input. Editing, undo checks and regular saves share immutable document pages. Explicit comparisons and plugin previews can still request the full text.
+On Linux, local files of at least 1 MiB use a private memory-backed mapping when available. OmniFile reads and validates the source once before opening the editor, keeping the original revision independent of external overwrites. Unavailable mappings fall back to buffered input. Editing, undo checks and regular saves share immutable document pages. Explicit comparisons and plugin previews can still request the full text.
 
-For large-file measurements, check the compiler flags with `ninja -C build/linux -t commands FreeIDE`. A reused CMake cache may retain `-O0` even in Release. Configure a fresh Release directory or clear cached overrides with `cmake -S . -B build/linux -U CMAKE_C_FLAGS_RELEASE -U CMAKE_CXX_FLAGS_RELEASE` and rebuild.
+For large-file measurements, check the compiler flags with `ninja -C build/linux -t commands OmniFile`. A reused CMake cache may retain `-O0` even in Release. Configure a fresh Release directory or clear cached overrides with `cmake -S . -B build/linux -U CMAKE_C_FLAGS_RELEASE -U CMAKE_CXX_FLAGS_RELEASE` and rebuild.
 
 ## Run on macOS and Android
 
-Run these commands from the repository root. The Android example selects Java 17 on macOS. The Android application ID is `com.xiaoa.freeide`.
+Run these commands from the repository root. The Android example selects Java 17 on macOS. The Android application ID remains `com.xiaoa.freeide` to preserve update identity across the product rename.
 
 ```sh
 huxerui run macos --config debug
@@ -118,7 +118,7 @@ For example, configure and build the extracted app on Linux with an installed Hu
 CC=clang-19 CXX=clang++-19 cmake -S /path/to/freeide-app -B /path/to/build -G Ninja \
   -DHUXERUI_HOME=/path/to/huxerui-sdk \
   -DFOLIO_FETCH_CODEEDITOR=ON
-cmake --build /path/to/build --target FreeIDE
+cmake --build /path/to/build --target OmniFile
 ```
 
 When using `huxerui` to build or package, export the same values in the invoking shell so library graph discovery and the native build use the same editor choices. Start with clean build directories if they contain different explicit CMake overrides. This applies to Android's Gradle build and iOS's Xcode build. For example, run this from the extracted app root with the Android SDK and NDK configured.

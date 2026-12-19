@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=@FREEIDE_APP_NAME@
+GenericName=Universal File Viewer
+GenericName[zh_CN]=通用文件查看器
+Comment=Read text, logs and source files
+Comment[zh_CN]=阅读文本、日志和源文件
+MimeType=text/plain;text/markdown;
+Exec=@target_name@ %f
+Icon=@target_name@
+Categories=Utility;
+Terminal=false

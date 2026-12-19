@@ -7,7 +7,7 @@ on:
         required: true
         type: string
       host-ref:
-        description: FreeIDE revision used by standalone plugin repositories
+        description: OmniFile revision used by standalone plugin repositories
         required: false
         type: string
         default: ''

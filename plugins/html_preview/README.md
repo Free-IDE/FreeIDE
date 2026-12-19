@@ -1,11 +1,11 @@
-# HTML Preview for FreeIDE
+# HTML Preview for OmniFile
 
 Open an HTML or HTM file and choose the eye button or **HTML Preview**
 in the command palette. The pane follows the editor's UTF-8 snapshot,
 including unsaved changes, after 180 ms of inactivity. Use **Refresh**
 after changing a linked file on disk.
 
-On Linux, macOS and Windows, FreeIDE can register [HuxerUI WebView](https://github.com/HuxerUI/Lib-WebView)
+On Linux, macOS and Windows, OmniFile can register [HuxerUI WebView](https://github.com/HuxerUI/Lib-WebView)
 at startup. The host keeps the platform factory alive across plugin unloads.
 The plugin supplies a self-contained static page. The preview supports
 inline styles, linked CSS and local PNG, JPEG, WebP and GIF images.
@@ -25,14 +25,14 @@ to 1,500 blocks. Parsing and local reads run on the UI thread.
 
 ## Desktop build
 
-Use a shared HuxerUI 0.8 SDK and the matching FreeIDE plugin SDK.
+Use a shared HuxerUI 0.8 SDK and the matching OmniFile plugin SDK.
 Install libxml2 development files. On Linux also install WebKitGTK 6.0
 (2.40 or later). For example, on Ubuntu 24.04 install
 `libxml2-dev libwebkitgtk-6.0-dev`.
 
 Add `-DFREEIDE_ENABLE_DESKTOP_PLUGINS=ON -DFREEIDE_ENABLE_WEBVIEW=ON`
-to the FreeIDE host configuration and build both FreeIDE and
-FreeIDE-plugin-sdk. For offline builds point
+to the OmniFile host configuration and build both OmniFile and
+OmniFile-plugin-sdk. For offline builds point
 `FETCHCONTENT_SOURCE_DIR_FREEIDE_WEBVIEW` at a checkout of
 `c14791653131e206246352c3196ef6d920d48224`.
 
@@ -44,12 +44,12 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target freeide-html-preview-package html_page_tests
 ctest --test-dir build --output-on-failure
 "$FREEIDE_PLUGIN_SDK/hpk" bundle build/packages/freeide-html-preview/Release --output html-preview.hpk
-FreeIDE plugin install "$PWD/html-preview.hpk" --yes
+OmniFile plugin install "$PWD/html-preview.hpk" --yes
 ```
 
 Close the desktop application before installing via the CLI. Include the
 PluginKit notice with the package and the MIT license from Lib-WebView
-with browser-enabled builds of FreeIDE.
+with browser-enabled builds of OmniFile.
 
 
 Push builds upload separate HPK artifacts for Linux x86-64, Windows x64

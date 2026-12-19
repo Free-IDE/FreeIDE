@@ -82,7 +82,7 @@ jobs:
           IS_RELEASE: ${{ inputs.release }}
         run: |
           set -euo pipefail
-          version=$(python3 -c "import re; from pathlib import Path; print(re.search(r'project\(\s*FreeIDE\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)', Path('CMakeLists.txt').read_text()).group(1))")
+          version=$(python3 -c "import re; from pathlib import Path; print(re.search(r'project\(\s*OmniFile\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)', Path('CMakeLists.txt').read_text()).group(1))")
           mapfile -d '' -t apks < <(find platform/android/app/build/outputs/apk/release -type f -iname '*.apk' -print0)
           if (( ${#apks[@]} != 1 )) || [[ ! -s "${apks[0]:-}" ]]; then
             echo 'Expected one nonempty Android release APK' >&2
@@ -90,7 +90,7 @@ jobs:
           fi
           apk=${apks[0]}
           mkdir -p dist
-          out="dist/FreeIDE-${version}-android-arm64.apk"
+          out="dist/OmniFile-${version}-android-arm64.apk"
           cp "$apk" "$out"
 
           apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
@@ -120,7 +120,7 @@ jobs:
               libraries = {PurePosixPath(name) for name in apk.namelist()
                            if name.startswith("lib/") and name.endswith(".so")}
           architectures = {path.parts[1] for path in libraries if len(path.parts) == 3}
-          required = {PurePosixPath("lib/arm64-v8a/libFreeIDE.so"),
+          required = {PurePosixPath("lib/arm64-v8a/libOmniFile.so"),
                       PurePosixPath("lib/arm64-v8a/libhpk_runtime.so")}
           if architectures != {"arm64-v8a"} or not required <= libraries:
               raise SystemExit(f"Incomplete arm64 APK or unexpected architectures: {sorted(architectures)}")
@@ -128,8 +128,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeIDE-android-arm64
-          path: dist/FreeIDE-*-android-arm64.apk
+          name: OmniFile-android-arm64
+          path: dist/OmniFile-*-android-arm64.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -138,8 +138,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeIDE-plugin-sdk-android-arm64
-          path: dist/FreeIDE-plugin-sdk-*-android-arm64.zip
+          name: OmniFile-plugin-sdk-android-arm64
+          path: dist/OmniFile-plugin-sdk-*-android-arm64.zip
           if-no-files-found: error
           retention-days: 14
 
@@ -181,11 +181,11 @@ jobs:
       - name: Build unsigned iOS arm64 device app and package IPA
         run: |
           set -euo pipefail
-          version=$(python3 -c "import re; from pathlib import Path; print(re.search(r'project\(\s*FreeIDE\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)', Path('CMakeLists.txt').read_text()).group(1))")
-          derived="$RUNNER_TEMP/FreeIDEDerivedData"
+          version=$(python3 -c "import re; from pathlib import Path; print(re.search(r'project\(\s*OmniFile\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)', Path('CMakeLists.txt').read_text()).group(1))")
+          derived="$RUNNER_TEMP/OmniFileDerivedData"
           xcodebuild \
-            -project platform/ios/FreeIDE.xcodeproj \
-            -scheme FreeIDE \
+            -project platform/ios/OmniFile.xcodeproj \
+            -scheme OmniFile \
             -configuration Release \
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
@@ -195,20 +195,20 @@ jobs:
             ARCHS=arm64 \
             HUXERUI_HOME="$HUXERUI_HOME" \
             build
-          app="$derived/Build/Products/Release-iphoneos/FreeIDE.app"
+          app="$derived/Build/Products/Release-iphoneos/OmniFile.app"
           test -d "$app"
           test "$(/usr/libexec/PlistBuddy -c 'Print :DTPlatformName' "$app/Info.plist")" = iphoneos
-          test "$(xcrun lipo -archs "$app/FreeIDE")" = arm64
+          test "$(xcrun lipo -archs "$app/OmniFile")" = arm64
           test ! -e "$app/_CodeSignature/CodeResources"
           payload="$RUNNER_TEMP/ipa-stage/Payload"
           mkdir -p "$payload" dist
           cp -R "$app" "$payload/"
-          (cd "$RUNNER_TEMP/ipa-stage" && zip -r -y "$GITHUB_WORKSPACE/dist/FreeIDE-${version}-ios-arm64-unsigned.ipa" Payload)
-          test -s "dist/FreeIDE-${version}-ios-arm64-unsigned.ipa"
+          (cd "$RUNNER_TEMP/ipa-stage" && zip -r -y "$GITHUB_WORKSPACE/dist/OmniFile-${version}-ios-arm64-unsigned.ipa" Payload)
+          test -s "dist/OmniFile-${version}-ios-arm64-unsigned.ipa"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeIDE-ios-arm64
-          path: dist/FreeIDE-*-ios-arm64-unsigned.ipa
+          name: OmniFile-ios-arm64
+          path: dist/OmniFile-*-ios-arm64-unsigned.ipa
           if-no-files-found: error
           retention-days: 14

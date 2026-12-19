@@ -1,9 +1,9 @@
-# FreeIDE 设置组件 SDK
+# OmniFile 设置组件 SDK
 
 `freeide_settings_ui.h` 是可选的 C++20 头文件，命名空间为
 `freeide::plugins::settings`。它只依赖公开的 HuxerUI SDK。现有设置页继续使用
 `freeide.settings-pages` 和 `SettingsPage` v1；无需新增清单字段或重写已有视图。
-控件遵守当前宿主主题，不需要访问 FreeIDE 的内部设置存储或资源头。
+控件遵守当前宿主主题，不需要访问 OmniFile 的内部设置存储或资源头。
 
 ## 接入
 

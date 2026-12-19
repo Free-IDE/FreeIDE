@@ -35,7 +35,7 @@
       <RegistryValue Root="HKLM" Key="Software\com.xiaoa.freeide\Capabilities"
                      Name="ApplicationName" Type="string" Value="@FREEIDE_APP_NAME@" />
       <RegistryValue Root="HKLM" Key="Software\com.xiaoa.freeide\Capabilities"
-                     Name="ApplicationDescription" Type="string" Value="Edit Markdown documents in @FREEIDE_APP_NAME@." />
+                     Name="ApplicationDescription" Type="string" Value="Open and read Markdown files in @FREEIDE_APP_NAME@." />
       <RegistryValue Root="HKLM" Key="Software\com.xiaoa.freeide\Capabilities\FileAssociations"
                      Name=".md" Type="string" Value="com.xiaoa.freeide.Markdown" />
       <RegistryValue Root="HKLM" Key="Software\com.xiaoa.freeide\Capabilities\FileAssociations"

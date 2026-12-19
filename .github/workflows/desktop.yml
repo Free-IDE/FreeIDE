@@ -51,8 +51,8 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: FreeIDE-${{ matrix.slug }}
-          path: dist/FreeIDE-*
+          name: OmniFile-${{ matrix.slug }}
+          path: dist/OmniFile-*
           if-no-files-found: error
           retention-days: 14
 
@@ -63,7 +63,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: matrix.slug == 'windows-x86_64'
         with:
-          name: FreeIDE-plugin-sdk-windows-x86_64
-          path: dist/FreeIDE-plugin-sdk-*-windows-x86_64.zip
+          name: OmniFile-plugin-sdk-windows-x86_64
+          path: dist/OmniFile-plugin-sdk-*-windows-x86_64.zip
           if-no-files-found: error
           retention-days: 14

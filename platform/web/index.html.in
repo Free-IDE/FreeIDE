@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <link rel="icon" type="image/svg+xml" href="./@HUXERUI_WEB_FAVICON_FILE@">
   <link rel="apple-touch-icon" href="./@HUXERUI_WEB_APPLE_TOUCH_ICON_FILE@">
-  <title>@FREEIDE_APP_NAME@</title>
+  <title>@FREEIDE_APP_NAME@ · Universal File Viewer</title>
+  <meta name="description" content="One App. Every File. Read text, logs and source files in @FREEIDE_APP_NAME@.">
   <style>
     html, body {
       width: 100%;

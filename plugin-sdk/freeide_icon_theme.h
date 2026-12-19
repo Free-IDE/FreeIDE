@@ -37,6 +37,6 @@ struct Contract<freeide::plugins::IconTheme> {
 };
 
 static_assert(freeide::plugins::detail::ValidContract(freeide::plugins::IconThemes.id,
-    Contract<freeide::plugins::IconTheme>::Info), "Invalid FreeIDE icon theme contract");
+    Contract<freeide::plugins::IconTheme>::Info), "Invalid OmniFile icon theme contract");
 
 } // namespace huxerui::pluginkit

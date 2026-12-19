@@ -29,9 +29,9 @@ def build_fixtures(directory):
     host_build, cache = find_host_build(REPO_ROOT, PLATFORM, read_app_version())
     _, config = TARGETS[PLATFORM]
     cmake = cache["CMAKE_COMMAND"]
-    subprocess.run([cmake, "--build", str(host_build), "--config", config, "--target", "FreeIDE-plugin-sdk"], check=True)
+    subprocess.run([cmake, "--build", str(host_build), "--config", config, "--target", "OmniFile-plugin-sdk"], check=True)
 
-    sdk = host_build / "plugin-sdk" / "FreeIDE" / config
+    sdk = host_build / "plugin-sdk" / "OmniFile" / config
     # The SDK exports the native tool built from the same PluginKit revision as the host.
     hpk = require_file(sdk / "hpk.exe")
     build = directory / "plugin-build"
@@ -84,7 +84,7 @@ def build_fixtures(directory):
 
 def main():
     staging = REPO_ROOT / ".huxerui/package/windows/release/staging"
-    executable = require_file(staging / "FreeIDE.exe")
+    executable = require_file(staging / "OmniFile.exe")
     assert "用法" in command(executable, "help", language="zh")
     for guide in ("help", "agent"):
         for language in ("en", "zh"):

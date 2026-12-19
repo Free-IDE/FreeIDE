@@ -27,7 +27,7 @@ class PackagePluginSdkTest(unittest.TestCase):
     def write_cache(self, build, config, **entries):
         cache = {
             "CMAKE_HOME_DIRECTORY": self.preview.as_posix(),
-            "CMAKE_PROJECT_NAME": "FreeIDE",
+            "CMAKE_PROJECT_NAME": "OmniFile",
             "CMAKE_PROJECT_VERSION": self.version,
             "CMAKE_BUILD_TYPE": config,
             **entries,
@@ -52,11 +52,11 @@ class PackagePluginSdkTest(unittest.TestCase):
             output = app / "build/intermediates/cxx/RelWithDebInfo" / gradle_hash / "obj/arm64-v8a"
             self.write_cache(build, "RelWithDebInfo", ANDROID_ABI="arm64-v8a",
                              CMAKE_LIBRARY_OUTPUT_DIRECTORY=output.as_posix())
-            self.write(output / "libFreeIDE.so", "native app")
+            self.write(output / "libOmniFile.so", "native app")
             if gradle_hash == "active":
                 active = build
-                plan = {"schema": 1, "target": "FreeIDE", "version": self.version,
-                        "artifact": (output / "libFreeIDE.so").as_posix()}
+                plan = {"schema": 1, "target": "OmniFile", "version": self.version,
+                        "artifact": (output / "libOmniFile.so").as_posix()}
         self.write(app / "build/generated/huxerui/integration/release/arm64-v8a/app.json", json.dumps(plan))
         self.assertEqual(sdk.find_host_build(self.preview, "android-arm64", self.version)[0], active)
 
@@ -85,7 +85,7 @@ class PackagePluginSdkTest(unittest.TestCase):
                 # Exported upstream headers need not all appear in SDK_FILES.
                 self.write(sdk_root / "huxerui/pluginkit/extra.h", "extra upstream header")
                 archive = sdk.package_sdk(sdk_root, platform, self.version, cache, self.root / "dist")
-                prefix = f"FreeIDE-plugin-sdk-{self.version}-{platform}"
+                prefix = f"OmniFile-plugin-sdk-{self.version}-{platform}"
                 self.assertEqual(archive.name, f"{prefix}.zip")
                 with ZipFile(archive) as sdk_zip:
                     self.assertIsNone(sdk_zip.testzip())

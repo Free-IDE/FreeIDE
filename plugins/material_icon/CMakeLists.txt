@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(FreeIDEMaterialIconPlugin VERSION 1.0.0 LANGUAGES CXX)
+project(OmniFileMaterialIconPlugin VERSION 1.0.0 LANGUAGES CXX)
 
 set(HUXERUI_HOME "$ENV{HUXERUI_HOME}" CACHE PATH "HuxerUI SDK directory")
 if (ANDROID)
@@ -7,14 +7,14 @@ if (ANDROID)
 elseif (WIN32 AND MSVC AND CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
     find_package(HuxerUI CONFIG REQUIRED COMPONENTS shared HINTS "${HUXERUI_HOME}")
 else ()
-    message(FATAL_ERROR "This FreeIDE plugin package requires Android or Windows x64 with the MSVC ABI")
+    message(FATAL_ERROR "This OmniFile plugin package requires Android or Windows x64 with the MSVC ABI")
 endif ()
 
-set(FREEIDE_PLUGIN_SDK "" CACHE PATH "FreeIDE plugin SDK directory for the selected build configuration")
+set(FREEIDE_PLUGIN_SDK "" CACHE PATH "OmniFile plugin SDK directory for the selected build configuration")
 if (NOT EXISTS "${FREEIDE_PLUGIN_SDK}/PluginKit.cmake"
         OR NOT EXISTS "${FREEIDE_PLUGIN_SDK}/freeide_icon_theme.h"
         OR NOT EXISTS "${FREEIDE_PLUGIN_SDK}/cpp-abi.txt")
-    message(FATAL_ERROR "Set FREEIDE_PLUGIN_SDK to the output of FreeIDE-plugin-sdk with freeide_icon_theme.h")
+    message(FATAL_ERROR "Set FREEIDE_PLUGIN_SDK to the output of OmniFile-plugin-sdk with freeide_icon_theme.h")
 endif ()
 include("${FREEIDE_PLUGIN_SDK}/PluginKit.cmake")
 

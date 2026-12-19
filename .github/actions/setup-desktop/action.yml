@@ -1,4 +1,4 @@
-name: Set up FreeIDE desktop
+name: Set up OmniFile desktop
 description: Install the SDK and only the tools used by this CMake job
 inputs:
   target:

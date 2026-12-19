@@ -15,7 +15,7 @@
 #include <string_view>
 
 static_assert(std::string_view(huxerui::pluginkit::detail::CppAbi) == FREEIDE_EXPECTED_PLUGIN_ABI,
-              "Use the FreeIDE plugin SDK for the same platform and build configuration");
+              "Use the OmniFile plugin SDK for the same platform and build configuration");
 
 namespace {
 using namespace huxerui;

@@ -1,6 +1,6 @@
 # Markdown Preview
 
-FreeIDE’s native preview for `.md` and `.markdown` documents appears beside the
+OmniFile’s native preview for `.md` and `.markdown` documents appears beside the
 source editor. Use the eye button in the title bar or **Markdown Preview** in
 the command palette. Each document has its own preview. Closing the pane
 leaves the source editor and its undo history intact.
@@ -30,19 +30,19 @@ limit message. The parser is pinned by digest. An offline build can set
 ## Build on Linux, macOS arm64 or Windows x64
 
 Set `HUXERUI_HOME` to the shared HuxerUI 0.8.0 SDK and `FREEIDE_PLUGIN_SDK`
-to the Release export from the current FreeIDE host. The SDK must include
+to the Release export from the current OmniFile host. The SDK must include
 `EditorPreviewLocation` and `PreviewHighlighting`. Linux and macOS require a host
 built with `FREEIDE_ENABLE_DESKTOP_PLUGINS=ON`. Windows requires MSVC x64.
 
 From this directory with CMake and Ninja on the path, run the following
-commands. Use the matching `hpk` tool from the FreeIDE SDK and close the
+commands. Use the matching `hpk` tool from the OmniFile SDK and close the
 desktop application before CLI installation.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --target freeide-markdown-preview-package
 hpk bundle build/packages/freeide-markdown-preview/Release --output markdown-preview.hpk
-FreeIDE plugin install "$PWD/markdown-preview.hpk" --yes
+OmniFile plugin install "$PWD/markdown-preview.hpk" --yes
 ```
 
 Distribute the staged `LICENSE-md4c.md` and `LICENSE-Lib-PluginKit.txt`
@@ -60,7 +60,7 @@ cmake --build build-test
 xvfb-run -a ctest --test-dir build-test --output-on-failure
 ```
 
-For the integration test, use a configured Linux FreeIDE test build with
+For the integration test, use a configured Linux OmniFile test build with
 `FREEIDE_ENABLE_DESKTOP_PLUGINS=ON`. Set `HOST_SOURCE` and `HOST_BUILD` to the
 host source and build directories. The host test bundles and installs the
 actual module under a temporary profile and checks unsaved text, layout, undo,

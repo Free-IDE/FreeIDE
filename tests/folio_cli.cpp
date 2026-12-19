@@ -20,7 +20,7 @@ struct Result {
 };
 
 Result Cli(std::initializer_list<const char*> args) {
-  std::vector<const char*> argv{"/test/FreeIDE"};
+  std::vector<const char*> argv{"/test/OmniFile"};
   argv.insert(argv.end(), args);
   std::ostringstream out;
   std::ostringstream err;
@@ -39,7 +39,7 @@ void GeneralCommands() {
   Require(help.code == 0 && help.out.find("用法") != std::string::npos && help.err.empty(), "Chinese help missing");
   const auto guide = Cli({"agent", "--lang=en"});
   Require(guide.code == 0 && guide.out.find("Agent Guide") != std::string::npos &&
-              guide.out.find("FreeIDE help") != std::string::npos && guide.err.empty(), "agent guide missing");
+              guide.out.find("OmniFile help") != std::string::npos && guide.err.empty(), "agent guide missing");
   Require(help.out.find("plugin list") == std::string::npos && guide.out.find("plugin install") == std::string::npos,
           "build without PluginKit advertises plugin commands");
   Require(help.out.find(".fpk") == std::string::npos && guide.out.find(".fpk") == std::string::npos,
@@ -48,7 +48,7 @@ void GeneralCommands() {
   Require(plugin.code == 1 && plugin.out.empty() &&
               plugin.err.find("plugin management is not enabled") != std::string::npos,
           "build without PluginKit must reject plugin operations");
-  Require(Cli({"--version"}).out == std::string("FreeIDE ") + FREEIDE_APP_VERSION + "\n", "wrong version output");
+  Require(Cli({"--version"}).out == std::string("OmniFile ") + FREEIDE_APP_VERSION + "\n", "wrong version output");
   Require(Cli({"--lang"}).code == 2, "missing language value must fail");
   Require(Cli({"--lang=xx", "help"}).code == 2, "unknown language must fail");
   Require(Cli({"--lang=en"}).code == 2, "language without command must fail");
@@ -57,7 +57,7 @@ void GeneralCommands() {
 }
 
 void OutputFailure() {
-  const char* argv[]{"FreeIDE", "help", "--lang=en"};
+  const char* argv[]{"OmniFile", "help", "--lang=en"};
   std::ostream failed_stream(nullptr);
   std::ostringstream err;
   Require(folio::TryHandleCli(3, argv, failed_stream, err) == 1 && err.str().find("cannot write stdout") != std::string::npos,

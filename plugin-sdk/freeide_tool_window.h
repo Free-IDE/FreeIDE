@@ -12,6 +12,6 @@ public:
     virtual huxerui::View Content() = 0;
     virtual huxerui::Task<void> CloseAsync() = 0;
 };
-// Shared interface for statically bundled FreeIDE tool modules. This is not a
+// Shared interface for statically bundled OmniFile tool modules. This is not a
 // registered PluginKit extension point or a dynamically installable HPK contract.
 } // namespace freeide::plugins

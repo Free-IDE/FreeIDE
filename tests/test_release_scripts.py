@@ -1,4 +1,4 @@
-"""Unit tests for FreeIDE release, Pages, and Linux repository helper scripts."""
+"""Unit tests for OmniFile release, Pages, and Linux repository helper scripts."""
 
 from html.parser import HTMLParser
 import io
@@ -35,16 +35,16 @@ class ReleaseScriptsTest(unittest.TestCase):
 
     def payload(self):
         member = build_repositories.PayloadMember
-        return [member("/usr/lib/freeide/bin/FreeIDE", stat.S_IFREG | 0o755, 7),
-                member("/usr/lib/freeide/bin/FreeIDE.resources/huxerui/resources.bin", stat.S_IFREG | 0o644, 9)]
+        return [member("/usr/lib/freeide/bin/OmniFile", stat.S_IFREG | 0o755, 7),
+                member("/usr/lib/freeide/bin/OmniFile.resources/huxerui/resources.bin", stat.S_IFREG | 0o644, 9)]
 
     def test_check_payload_paths_requires_exact_regular_payload(self):
         member = build_repositories.PayloadMember
         binary, resources = self.payload()
         build_repositories.check_payload_paths(self.payload(), "test.deb")
         invalid = [
-            [member("/usr/bin/../FreeIDE", binary.mode, 7), resources],
-            [member("/usr/bin/FreeIDE", binary.mode, 7), resources],
+            [member("/usr/bin/../OmniFile", binary.mode, 7), resources],
+            [member("/usr/bin/OmniFile", binary.mode, 7), resources],
             [binary, member("/unrelated/resources.bin", resources.mode, 9)],
             [member(binary.name, stat.S_IFREG | 0o644, 7), resources],
             [member(binary.name, binary.mode, 0), resources],
@@ -61,12 +61,12 @@ class ReleaseScriptsTest(unittest.TestCase):
 
     def test_check_payload_links_stay_in_package(self):
         member = build_repositories.PayloadMember
-        for target in ("../lib/freeide/bin/FreeIDE", "/usr/lib/freeide/bin/FreeIDE"):
+        for target in ("../lib/freeide/bin/OmniFile", "/usr/lib/freeide/bin/OmniFile"):
             build_repositories.check_payload_paths(
                 self.payload() + [member("/usr/bin/freeide", stat.S_IFLNK | 0o777, 0, target)], "test.deb")
         build_repositories.check_payload_paths(
             self.payload() + [member("/usr/bin/freeide", stat.S_IFREG | 0o755, 0,
-                                     "./usr/lib/freeide/bin/FreeIDE", True)], "test.deb")
+                                     "./usr/lib/freeide/bin/OmniFile", True)], "test.deb")
         for target in ("../../../etc/passwd", "/etc/passwd", "freeide", "bad\nname"):
             with self.subTest(target=target), self.assertRaises(RuntimeError):
                 build_repositories.check_payload_paths(
@@ -74,7 +74,7 @@ class ReleaseScriptsTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "traverses a non-directory"):
             build_repositories.check_payload_paths(self.payload() + [
                 member("/alias", stat.S_IFLNK | 0o777, 0, "/usr"),
-                member("/link", stat.S_IFLNK | 0o777, 0, "/alias/../usr/lib/freeide/bin/FreeIDE")], "test.deb")
+                member("/link", stat.S_IFLNK | 0o777, 0, "/alias/../usr/lib/freeide/bin/OmniFile")], "test.deb")
         with self.assertRaisesRegex(RuntimeError, "non-directory parent"):
             build_repositories.check_payload_paths(self.payload() + [
                 member("/alias", stat.S_IFLNK | 0o777, 0, "/usr"),
@@ -149,7 +149,7 @@ class ReleaseScriptsTest(unittest.TestCase):
 
         with patch.object(build_repositories, "text", side_effect=[identity, listing(self.payload())]):
             build_repositories.validate_rpm(path, "0.1.0")
-        for malformed in ("/usr/lib/freeide/bin/FreeIDE\n", "<files><file><string>/x</string></file></files>",
+        for malformed in ("/usr/lib/freeide/bin/OmniFile\n", "<files><file><string>/x</string></file></files>",
                           "<files><file>", listing([self.payload()[0]])):
             with self.subTest(malformed=malformed), patch.object(build_repositories, "text", side_effect=[identity, malformed]):
                 with self.assertRaises(RuntimeError):
@@ -175,11 +175,11 @@ class ReleaseScriptsTest(unittest.TestCase):
                          [{"tag_name": "v0.2.0"}, {"tag_name": "v0.1.0"}])
 
     def test_repositories_reject_package_identity_mismatch(self):
-        deb = Path("FreeIDE-0.1.0-linux-amd64.deb")
+        deb = Path("OmniFile-0.1.0-linux-amd64.deb")
         with patch.object(build_repositories, "text", return_value="Package: other\nArchitecture: amd64\nVersion: 0.1.0-1\n"):
             with self.assertRaisesRegex(RuntimeError, "Unexpected deb name"):
                 build_repositories.validate_deb(deb, "0.1.0")
-        rpm = Path("FreeIDE-0.1.0-linux-x86_64.rpm")
+        rpm = Path("OmniFile-0.1.0-linux-x86_64.rpm")
         with patch.object(build_repositories, "text", return_value="freeide\tx86_64\t0.2.0\t1"):
             with self.assertRaisesRegex(RuntimeError, "Unexpected rpm name"):
                 build_repositories.validate_rpm(rpm, "0.1.0")
@@ -188,10 +188,10 @@ class ReleaseScriptsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             fingerprint = "A" * 40
-            build_pages.render_site("12zhan/FreeIDE", "https://12zhan.github.io/FreeIDE", [], out, fingerprint)
+            build_pages.render_site("Free-IDE/FreeIDE", "https://free-ide.github.io/FreeIDE", [], out, fingerprint)
             html_text = (out / "index.html").read_text(encoding="utf-8")
             self.assertIn(fingerprint, html_text)
-            self.assertIn("https://12zhan.github.io/FreeIDE/apt/freeide.asc", html_text)
+            self.assertIn("https://free-ide.github.io/FreeIDE/apt/freeide.asc", html_text)
             self.assertIn('href="rpm/freeide.repo"', html_text)
             self.assertIn("Types: deb", html_text)
             self.assertIn("Signed-By:", html_text)
@@ -221,18 +221,44 @@ class ReleaseScriptsTest(unittest.TestCase):
             apt_snippet = next(block for block in parser.blocks if "Types: deb" in block)
             subprocess.run(["bash", "-n"], input=apt_snippet, text=True, check=True, capture_output=True)
 
+    def test_preserve_historical_downloads_and_payload_identity(self):
+        for brand in ("FreeIDE", "OmniFile"):
+            with self.subTest(brand=brand), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp)
+                asset = f"{brand}-0.2.0-linux-arm64.AppImage"
+                release = {"tag_name": "v0.2.0", "assets": [{"name": asset}, {"name": "SHA256SUMS"}]}
+
+                def download(repo, item, folder, names):
+                    self.assertEqual(names, ["SHA256SUMS"])
+                    (folder / "SHA256SUMS").write_text("0" * 64 + "  " + asset + "\n")
+
+                with patch.object(build_pages, "download_assets", side_effect=download):
+                    releases = build_pages.collect_releases("Free-IDE/FreeIDE", [release], out)
+                build_pages.render_site("Free-IDE/FreeIDE", "", releases, out, "")
+                page = (out / "index.html").read_text()
+                self.assertIn("/releases/download/v0.2.0/" + asset, page)
+                self.assertIn("Universal File Viewer", page)
+                self.assertEqual("发布于更名前" in page, brand == "FreeIDE")
+                package = f"{brand}-0.2.0-linux-amd64.deb"
+                members = [build_repositories.PayloadMember(m.name.replace("OmniFile", brand), m.mode, m.size)
+                           for m in self.payload()]
+                build_repositories.check_payload_paths(members, package)
+                if brand == "FreeIDE":
+                    with self.assertRaises(RuntimeError):
+                        build_repositories.check_payload_paths([members[0], self.payload()[1]], package)
+
     def test_render_site_empty_releases(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             build_pages.render_site(
-                "12zhan/FreeIDE",
-                "https://12zhan.github.io/FreeIDE",
+                "Free-IDE/FreeIDE",
+                "https://free-ide.github.io/FreeIDE",
                 [],
                 out,
                 "",
             )
             html_text = (out / "index.html").read_text(encoding="utf-8")
-            self.assertIn("FreeIDE", html_text)
+            self.assertIn("OmniFile", html_text)
             self.assertNotIn("apt/freeide.asc", html_text)
             self.assertNotIn("rpm/freeide.repo", html_text)
             self.assertTrue((out / "style.css").is_file())

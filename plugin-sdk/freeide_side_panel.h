@@ -8,7 +8,7 @@
 
 namespace freeide::plugins {
 
-/// The preferred side of the FreeIDE workbench.
+/// The preferred side of the OmniFile workbench.
 enum class SidePanelSide { Left = 0, Right = 1, Bottom = 2 };
 
 /// Optional window service. Invoke on the UI thread with two UTF-8 snapshots.
@@ -41,7 +41,7 @@ public:
 };
 
 // Each manifest entry declares an id (unique within the package), a title, a side ("left", "right", or "bottom"),
-// and an optional icon hint. FreeIDE uses a default glyph when it does not recognize the hint.
+// and an optional icon hint. OmniFile uses a default glyph when it does not recognize the hint.
 inline constexpr huxerui::pluginkit::ExtensionPoint<SidePanel> SidePanels{"freeide.side-panels"};
 
 } // namespace freeide::plugins
@@ -56,6 +56,6 @@ struct Contract<freeide::plugins::SidePanel> {
 };
 
 static_assert(freeide::plugins::detail::ValidContract(freeide::plugins::SidePanels.id,
-    Contract<freeide::plugins::SidePanel>::Info), "Invalid FreeIDE side panel contract");
+    Contract<freeide::plugins::SidePanel>::Info), "Invalid OmniFile side panel contract");
 
 } // namespace huxerui::pluginkit

@@ -1,7 +1,7 @@
-# FreeIDE 命令接口 v1
+# OmniFile 命令接口 v1
 
 桌面端宿主注册 `freeide.commands`，契约是 `freeide.command-provider` v1。
-使用匹配的 FreeIDE SDK 导出的 `freeide_command.h` 和 HuxerUI 公共头。
+使用匹配的 OmniFile SDK 导出的 `freeide_command.h` 和 HuxerUI 公共头。
 不需要引用工作台、编辑器实现或任何具体插件。此扩展点与 `EditorExtension` v4 独立。
 未注册此扩展点的旧宿主可能拒绝整个包，不能靠产品版本号推断支持情况。
 

@@ -1154,7 +1154,7 @@ void WorkbenchActions::NewDocument(bool sample) const {
     AddTab("hello.cpp", R"cpp(#include <iostream>
 
 int main() {
-  std::cout << "Hello, FreeIDE!\n";
+  std::cout << "Hello, OmniFile!\n";
   return 0;
 }
 )cpp");
@@ -2946,9 +2946,9 @@ void WorkbenchActions::FinishClose() const {
         co_await self.terminal->CloseAsync();
       } catch (const std::exception& failure) {
         self.Status({}, failure.what());
-        std::fprintf(stderr, "FreeIDE terminal shutdown: %s\n", failure.what());
+        std::fprintf(stderr, "OmniFile terminal shutdown: %s\n", failure.what());
       } catch (...) {
-        std::fprintf(stderr, "FreeIDE terminal shutdown failed\n");
+        std::fprintf(stderr, "OmniFile terminal shutdown failed\n");
       }
       self.folio->Forget(*self.workspace);
       self.workspace->allow_close = true;
@@ -3172,8 +3172,8 @@ View EmptyWorkspace(const WorkbenchActions& actions, const ThemeSpec& theme) {
   return Row {
     Spacer().With(Grow()),
     Column {
-      action(Glyph(app::images::plus, icon), l10n::new_document, actions.CanExecute(FolioCommand::NewDocument),
-             [actions] { actions.Execute(FolioCommand::NewDocument); }),
+      Text(FREEIDE_APP_NAME, TextRole::Title).LineLimit(1),
+      Text("One App. Every File.", TextRole::Label).With(Padding(EdgeInsets::Symmetric(0.0F, 5.0F))),
       action(Glyph(app::images::file_text, icon), l10n::open_file_menu, actions.CanExecute(FolioCommand::OpenFile),
              [actions] { actions.Execute(FolioCommand::OpenFile); }, l10n::open_file_description),
       action(Glyph(app::images::folder_open, icon), l10n::open_folder_menu,
@@ -3181,7 +3181,9 @@ View EmptyWorkspace(const WorkbenchActions& actions, const ThemeSpec& theme) {
              [actions] { actions.PickOpen(OpenKind::Folder); },
              actions.picker->CanOpenDirectories(true) ? StringVariant{l10n::browse_edit_folder}
                                                        : StringVariant{l10n::browse_folder}),
-    }.With(Frame{.width = 156.0F}, Spacing(2.0F), CrossAlign(CrossAxisAlignment::Stretch)),
+      action(Glyph(app::images::plus, icon), l10n::new_document, actions.CanExecute(FolioCommand::NewDocument),
+             [actions] { actions.Execute(FolioCommand::NewDocument); }),
+    }.With(Frame{.width = 190.0F}, Spacing(2.0F), CrossAlign(CrossAxisAlignment::Stretch)),
     Spacer().With(Grow()),
   }.With(Grow(), MainAlign(MainAxisAlignment::Center), CrossAlign(CrossAxisAlignment::Center));
 }
@@ -4856,9 +4858,9 @@ View Workbench(State<WorkbenchKeyHandler> dispatch) {
           try {
             co_await terminal->CloseAsync();
           } catch (const std::exception& failure) {
-            std::fprintf(stderr, "FreeIDE terminal shutdown: %s\n", failure.what());
+            std::fprintf(stderr, "OmniFile terminal shutdown: %s\n", failure.what());
           } catch (...) {
-            std::fprintf(stderr, "FreeIDE terminal shutdown failed\n");
+            std::fprintf(stderr, "OmniFile terminal shutdown failed\n");
           }
         });
       }

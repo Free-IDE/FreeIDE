@@ -30,6 +30,6 @@ struct Contract<freeide::plugins::FileHandler> {
 };
 
 static_assert(freeide::plugins::detail::ValidContract(freeide::plugins::FileHandlers.id,
-    Contract<freeide::plugins::FileHandler>::Info), "Invalid FreeIDE file handler contract");
+    Contract<freeide::plugins::FileHandler>::Info), "Invalid OmniFile file handler contract");
 
 } // namespace huxerui::pluginkit

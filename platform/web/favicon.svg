@@ -1,6 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <rect width="256" height="256" rx="56" fill="#1F4437" />
-  <rect x="62" y="50" width="96" height="120" rx="13" fill="#BBD0BE" />
-  <rect x="98" y="86" width="96" height="120" rx="13" fill="#FAF1DE" />
-  <rect x="139" y="124" width="14" height="44" rx="7" fill="#1F4437" />
+  <title>OmniFile</title>
+  <defs>
+    <linearGradient id="sky" x2="1" y2="1">
+      <stop stop-color="#12637d"/>
+      <stop offset="1" stop-color="#112654"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="url(#sky)"/>
+  <path fill="#f5fbff" d="M77 38H145L198 91V196Q198 218 176 218H77Q55 218 55 196V60Q55 38 77 38Z"/>
+  <path fill="#4aded1" d="M145 38V75Q145 91 161 91H198Z"/>
+  <path fill="#133962" d="M73 142Q126 67 180 142Q126 217 73 142Z"/>
+  <circle fill="#4aded1" cx="126.5" cy="142" r="24"/>
+  <circle fill="#133962" cx="126.5" cy="142" r="12"/>
 </svg>

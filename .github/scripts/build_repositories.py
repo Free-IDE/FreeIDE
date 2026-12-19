@@ -1,4 +1,4 @@
-"""Build signed stable APT and RPM repositories from verified FreeIDE Release assets.
+"""Build signed stable APT and RPM repositories from verified OmniFile Release assets.
 
 The caller must download only nondraft stable Releases and verify SHA256SUMS
 before invoking this script. RPM copies are signed before metadata is generated;
@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 import xml.etree.ElementTree as ET
 
 
-ASSET = re.compile(r"FreeIDE-(.+)-linux-(amd64\.deb|x86_64\.rpm)\Z")
+ASSET = re.compile(r"(?:OmniFile|FreeIDE)-(.+)-linux-(amd64\.deb|x86_64\.rpm)\Z")
 SEMVER = re.compile(
     r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
     r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
@@ -135,11 +135,12 @@ def check_payload_paths(members, source):
     for name, member in entries.items():
         if member.link:
             resolve_link(name, set())
-    binary = entries.get("/usr/lib/freeide/bin/FreeIDE")
-    resources = entries.get("/usr/lib/freeide/bin/FreeIDE.resources/huxerui/resources.bin")
+    executable = "FreeIDE" if Path(source).name.startswith("FreeIDE-") else "OmniFile"
+    binary = entries.get(f"/usr/lib/freeide/bin/{executable}")
+    resources = entries.get(f"/usr/lib/freeide/bin/{executable}.resources/huxerui/resources.bin")
     if (binary is None or not stat.S_ISREG(binary.mode) or binary.link or binary.size <= 0 or not binary.mode & 0o111
             or resources is None or not stat.S_ISREG(resources.mode) or resources.link or resources.size <= 0):
-        raise RuntimeError(f"Package {source} is missing regular executable FreeIDE or matching nonempty resources.bin")
+        raise RuntimeError(f"Package {source} is missing regular executable {executable} or matching nonempty resources.bin")
 
 
 def validate_deb(path, version):
@@ -259,13 +260,13 @@ def build_apt(root, fingerprint):
     (binary / "Packages.gz").write_bytes(gzip.compress(packages, mtime=0))
     suite = root / "dists/stable"
     release = run([
-        "apt-ftparchive", "-o", "APT::FTPArchive::Release::Origin=FreeIDE",
-        "-o", "APT::FTPArchive::Release::Label=FreeIDE",
+        "apt-ftparchive", "-o", "APT::FTPArchive::Release::Origin=OmniFile",
+        "-o", "APT::FTPArchive::Release::Label=OmniFile",
         "-o", "APT::FTPArchive::Release::Suite=stable",
         "-o", "APT::FTPArchive::Release::Codename=stable",
         "-o", "APT::FTPArchive::Release::Architectures=amd64",
         "-o", "APT::FTPArchive::Release::Components=main",
-        "-o", "APT::FTPArchive::Release::Description=FreeIDE stable packages",
+        "-o", "APT::FTPArchive::Release::Description=OmniFile stable packages",
         "release", ".",
     ], cwd=suite, stdout=subprocess.PIPE).stdout
     (suite / "Release").write_bytes(release)
@@ -301,7 +302,7 @@ def build_rpm(root, fingerprint, public_key, base_url, work):
     metadata = architecture / "repodata/repomd.xml"
     gpg_sign(metadata, metadata.with_suffix(".xml.asc"), fingerprint)
     (root / "freeide.repo").write_text(
-        "[freeide]\nname=FreeIDE stable\n"
+        "[freeide]\nname=OmniFile stable\n"
         f"baseurl={base_url}/rpm/x86_64/\n"
         "enabled=1\ngpgcheck=1\nrepo_gpgcheck=1\n"
         f"gpgkey={base_url}/rpm/freeide.asc\n",

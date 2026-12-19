@@ -10,7 +10,7 @@
 namespace folio {
 namespace {
 
-constexpr wchar_t kClassName[] = L"FreeIDE.TabDragPreview";
+constexpr wchar_t kClassName[] = L"OmniFile.TabDragPreview";
 constexpr DWORD kFollowIntervalMs = 4;
 constexpr int kCardWidth = 176;
 constexpr int kCardHeight = 34;
