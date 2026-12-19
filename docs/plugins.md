@@ -7,7 +7,7 @@
 | Project | What it adds |
 | --- | --- |
 | [Markdown Preview](../plugins/markdown_preview/README.md) | Read a live preview beside the source, including tables, local images and highlighted code blocks. |
-| [SVG](../plugins/svg_preview/README.md) | Preview a drawing beside the source and change the fill or stroke of individual nodes. |
+| [SVG](https://github.com/Free-IDE/Plugin-SVGPreview) | Preview a drawing beside the source and change the fill or stroke of individual nodes. |
 | [Git](https://github.com/Free-IDE/Plugin-Git) | View the commit graph, review diffs, stage files, commit and push. Tested on Linux ARM64. |
 | [Material File Icon](https://github.com/Free-IDE/Plugin-MaterFileIcon) | Recognize file types and folders by their icons. |
 | [Everforest](https://github.com/Free-IDE/Plugin-Everforest) | Switch between warm ivory and dark forest palettes in Appearance. |
@@ -84,4 +84,4 @@ huxerui::View Greeting() {
 
 The `freeide.editor-providers` extension accepts text with placement `beside`. Providers defaulting to presentation only should declare `"mode": "read-only"`. For interactive previews, declare `"mode": "edit"` and read `PreviewEdits` from the UI environment. Check that `replace` is available before showing edit controls.
 
-Use the revision and UTF-8 byte range from the same `EditorPreview` snapshot. Invoke `(*edits.replace)(revision, offset, length, replacement)` on the UI thread. If the document changed or the editor is busy, wait for an updated snapshot before trying again. The host applies accepted changes through CodeEditor, preserving undo and the normal save flow. See [SVG](../plugins/svg_preview/preview.cpp) for an example.
+Use the revision and UTF-8 byte range from the same `EditorPreview` snapshot. Invoke `(*edits.replace)(revision, offset, length, replacement)` on the UI thread. If the document changed or the editor is busy, wait for an updated snapshot before trying again. The host applies accepted changes through CodeEditor, preserving undo and the normal save flow. See [SVG](https://github.com/Free-IDE/Plugin-SVGPreview/blob/main/preview.cpp) for an example.
