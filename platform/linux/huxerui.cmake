@@ -28,7 +28,7 @@ function(huxerui_configure_linux_project_package target_name install_component)
     endif ()
     if (HUXERUI_LINUX_SYSTEM_PACKAGE)
         file(READ "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/package/${target_name}.desktop.in" desktop_entry)
-        string(REGEX REPLACE "(^|\n)Exec=[^\n]*" "\\1Exec=/${package_directory}/bin/$<TARGET_FILE_NAME:${target_name}> %f"
+        string(REGEX REPLACE "(^|\n)Exec=[^\n]*" "\\1Exec=/${package_directory}/bin/$<TARGET_FILE_NAME:${target_name}> %F"
                 desktop_entry "${desktop_entry}")
         string(REGEX REPLACE "(^|\n)Icon=[^\n]*" "\\1Icon=freeide" desktop_entry "${desktop_entry}")
         string(CONFIGURE "${desktop_entry}" desktop_entry @ONLY)

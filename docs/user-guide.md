@@ -12,6 +12,8 @@ The sidebar shows mounted directories under **External locations**, and **Recent
 
 On desktop, each editor group has its own tabs. Use **Split editor right** or **Split editor down** in the file menu to open a new group with an empty code tab. You can drag tabs between groups or to an editor edge to split, and resize the groups by dragging their separators. On restart, restored tabs open in one group.
 
+On Linux, drop one or more local files and folders onto the OmniFile launcher. Files open in tabs and folders join the current workspace. This also works from the command line with `OmniFile "/path/to/folder" "/path/to/notes.md"`.
+
 On Windows and Linux, drag files or folders into OmniFile. The drag badge shows the item type and count. Drop a file in the center of an editor group to open it there. Near an edge, the highlighted half previews the new group.
 
 When you drop a folder into the editor, choose a new window or replace the current workspace. **Save first. Replacing the workspace discards unsaved edits.** Dropping onto a writable external folder in the file tree copies the items without overwriting existing entries. A drop on a file row copies into its parent folder.

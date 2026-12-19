@@ -447,6 +447,7 @@ struct FolioState {
   std::function<void()> close_tab_preview;
   State<std::size_t> restoring{0};
   State<std::vector<Recent>> recent{std::vector<Recent>{}};
+  State<std::vector<File>> pending_paths{std::vector<File>{}};
   State<std::vector<Target>> pending_files{std::vector<Target>{}};
   std::vector<std::weak_ptr<Workspace>> windows;
   State<std::uint64_t> window_revision{0};
@@ -719,7 +720,7 @@ public:
   bool HoverDrop(const DesktopDropPreview& preview) const;
   bool DropPaths(Point point, std::vector<File> paths) const;
   void InspectDroppedPaths(std::vector<File> paths, DropHit hit) const;
-  void OpenDroppedPaths(std::vector<File> paths, DropHit hit, bool replace = false) const;
+  void OpenDroppedPaths(std::vector<File> paths, std::optional<DropHit> hit, bool replace = false) const;
   void OpenDroppedInNewWindow(std::vector<File> paths, DropHit hit) const;
   void RestoreWorkspace() const;
   void RestoreWindows() const;
@@ -1515,9 +1516,17 @@ void WorkbenchActions::OpenKnown(Target target, Entry source_folder) const {
 }
 
 void WorkbenchActions::OpenActivated() const {
-  if (folio->restoring.Get() || folio->pending_files->empty() || !Available() || folio->ActivationWindow() != workspace) {
+  if (folio->restoring.Get() || !Available() || folio->ActivationWindow() != workspace) {
     return;
   }
+  if (!folio->pending_paths->empty()) {
+    auto paths = folio->pending_paths.Get();
+    folio->pending_paths = std::vector<File>{};
+    window.Activate();
+    OpenDroppedPaths(std::move(paths), std::nullopt);
+    return;
+  }
+  if (folio->pending_files->empty()) return;
   auto files = folio->pending_files.Get();
   folio->pending_files = std::vector<Target>{};
   Status({}, {});
@@ -1625,8 +1634,8 @@ void WorkbenchActions::InspectDroppedPaths(std::vector<File> paths, DropHit hit)
   });
 }
 
-void WorkbenchActions::OpenDroppedPaths(std::vector<File> paths, DropHit hit, bool replace) const {
-  if (!CanDrop()) return;
+void WorkbenchActions::OpenDroppedPaths(std::vector<File> paths, std::optional<DropHit> hit, bool replace) const {
+  if (hit && !CanDrop()) return;
   if (replace) {
     workspace->tabs = std::vector<Tab>{};
     workspace->selected = 0;
@@ -1660,7 +1669,7 @@ void WorkbenchActions::OpenDroppedPaths(std::vector<File> paths, DropHit hit, bo
         files.push_back(std::make_shared<DocumentFile>(DocumentFile{std::move(source), {}, {}}));
       }
     }
-    if (!files.empty()) co_await self.OpenTargets(std::move(files), {}, {}, hit);
+    if (!files.empty()) co_await self.OpenTargets(std::move(files), {}, {}, hit, hit.has_value());
   });
 }
 
@@ -4832,6 +4841,19 @@ void InstallFolioWithWorkspace(ApplicationContext& context, std::shared_ptr<Work
   folio->settings->plugins = folio->file_plugins;
 #endif
   context.Provide(folio->settings);
+#if defined(__linux__) && !defined(__ANDROID__)
+  OnLinuxOpen([weak = std::weak_ptr(folio)](std::vector<File> paths) {
+    if (auto state = weak.lock()) {
+      if (paths.empty()) {
+        if (auto owner = state->ActivationWindow()) owner->window->Activate();
+        return;
+      }
+      state->pending_paths.Update([&](auto& pending) {
+        pending.insert(pending.end(), paths.begin(), paths.end());
+      });
+    }
+  });
+#endif
   if (const auto& startup = application.StartupActivation()) folio->QueueActivation(*startup);
   context.OnActivation([folio](ApplicationActivation activation) { folio->QueueActivation(activation); });
 }
@@ -4989,7 +5011,8 @@ View Workbench(State<WorkbenchKeyHandler> dispatch) {
       folio->Persist(*workspace, true);
     }
   }, window_state);
-  const bool can_open_activated = !folio->pending_files->empty() && folio->restoring.Get() == 0 && actions.Available();
+  const bool can_open_activated = (!folio->pending_files->empty() || !folio->pending_paths->empty()) &&
+      folio->restoring.Get() == 0 && actions.Available();
   Lifecycle([actions, can_open_activated] {
     if (can_open_activated) {
       actions.tasks.Post([actions] { actions.OpenActivated(); });

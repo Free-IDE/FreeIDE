@@ -3,6 +3,7 @@
 #if defined(__linux__) && !defined(__ANDROID__)
 
 #include <fcntl.h>
+#include <huxerui/app.h>
 #include <gtk/gtk.h>
 #include <memory>
 #include <optional>
@@ -23,6 +24,25 @@ namespace {
 using huxerui::File;
 using huxerui::FileType;
 using huxerui::Point;
+
+struct DesktopLaunch {
+  std::vector<File> startup;
+  std::function<void(std::vector<File>)> handler;
+
+  void Open(GFile** files, int count) {
+    std::vector<File> paths;
+    for (int i = 0; i < count; ++i) {
+      if (auto* path = g_file_get_path(files[i])) {
+        paths.emplace_back(path);
+        g_free(path);
+      }
+    }
+    if (handler) handler(std::move(paths));
+    else startup = std::move(paths);
+  }
+};
+
+DesktopLaunch* launch = nullptr;
 
 struct DropBatch {
   std::vector<File> files;
@@ -204,6 +224,47 @@ std::function<void()> InstallLinuxDrop(huxerui::WindowHandle window, DesktopDrop
   g_signal_connect(target, "drop", G_CALLBACK(Drop), data);
   gtk_widget_add_controller(content, GTK_EVENT_CONTROLLER(target));
   return cleanup;
+}
+
+void OnLinuxOpen(std::function<void(std::vector<File>)> handler) {
+  if (!launch) return;
+  launch->handler = std::move(handler);
+  if (!launch->startup.empty()) launch->handler(std::move(launch->startup));
+}
+
+int RunLinuxDesktop(int argc, char* argv[]) {
+  // HuxerUI's Linux entry point takes no argv. Use GIO for local paths and URI
+  // conversion, and forward subsequent icon drops to the same desktop session.
+  DesktopLaunch state;
+  auto* app = g_application_new("org.omnifile.Viewer", G_APPLICATION_HANDLES_OPEN);
+  g_signal_connect(app, "open", G_CALLBACK(+[](GApplication*, GFile** files, int n, const char*, gpointer data) {
+    static_cast<DesktopLaunch*>(data)->Open(files, n);
+  }), &state);
+  g_signal_connect(app, "activate", G_CALLBACK(+[](GApplication*, gpointer data) {
+    auto& current = *static_cast<DesktopLaunch*>(data);
+    if (current.handler) current.handler({});
+  }), &state);
+  const bool registered = g_application_register(app, nullptr, nullptr);
+  const bool remote = registered && g_application_get_is_remote(app);
+  std::vector<GFile*> files;
+  for (int i = 1; i < argc; ++i) files.push_back(g_file_new_for_commandline_arg(argv[i]));
+  if (!files.empty()) {
+    if (remote) g_application_open(app, files.data(), files.size(), "");
+    else state.Open(files.data(), files.size());
+  } else if (remote) {
+    g_application_activate(app);
+  }
+  for (auto* file : files) g_object_unref(file);
+  int result = 0;
+  if (remote) {
+    g_dbus_connection_flush_sync(g_application_get_dbus_connection(app), nullptr, nullptr);
+  } else {
+    launch = &state;
+    result = huxerui::RunApplication();
+    launch = nullptr;
+  }
+  g_object_unref(app);
+  return result;
 }
 
 bool LinuxDropCanWrite(const File& file, FileType type) {
