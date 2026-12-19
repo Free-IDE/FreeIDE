@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "id": "omnifile.theme.everforest",
+  "version": "@PROJECT_VERSION@",
+  "target": "@package_target@",
+  "execution_modes": ["in_process"],
+  "cpp_abi": "@cpp_abi@",
+  "extensions": [
+    {
+      "point": "freeide.themes",
+      "metadata": {
+        "id": "light",
+        "title": "Everforest Light",
+        "brightness": "light",
+        "colors": {
+          "canvas": "#EFEBD4", "paper": "#FDF6E3", "sidebar": "#F4F0D9",
+          "chrome": "#F4F0D9", "control": "#EFEBD4", "code": "#FDF6E3",
+          "ink": "#5C6A72", "muted": "#606D61", "border": "#BDC3AF",
+          "accent": "#586B0B", "selection": "#EAEDC8", "highlight": "#FAEDCD"
+        }
+      }
+    },
+    {
+      "point": "freeide.themes",
+      "metadata": {
+        "id": "dark",
+        "title": "Everforest Dark",
+        "brightness": "dark",
+        "colors": {
+          "canvas": "#232A2E", "paper": "#2D353B", "sidebar": "#232A2E",
+          "chrome": "#343F44", "control": "#3D484D", "code": "#2D353B",
+          "ink": "#D3C6AA", "muted": "#ACB9AE", "border": "#4F585E",
+          "accent": "#A7C080", "selection": "#543A48", "highlight": "#4D4C43"
+        }
+      }
+    },
+    {
+      "point": "freeide.i18n",
+      "metadata": {
+        "locales": {
+          "zh": { "theme.light": "Everforest 日间", "theme.dark": "Everforest 夜间" },
+          "zh-Hant": { "theme.light": "Everforest 日間", "theme.dark": "Everforest 夜間" }
+        }
+      }
+    }
+  ]
+}

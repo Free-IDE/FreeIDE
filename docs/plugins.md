@@ -9,6 +9,7 @@
 | [Markdown Preview](../plugins/markdown_preview/README.md) | Read a live preview beside the source, including tables, local images and highlighted code blocks. |
 | [Git](https://github.com/Free-IDE/Plugin-Git) | View the commit graph, review diffs, stage files, commit and push. Tested on Linux ARM64. |
 | [Material File Icon](https://github.com/Free-IDE/Plugin-MaterFileIcon) | Recognize file types and folders by their icons. |
+| [Everforest](../plugins/everforest/README.md) | Switch between warm ivory and dark forest palettes in Appearance. |
 | [Ocean theme](../plugins/ocean_theme/plugin.json.in) | Add a dark palette with English, Chinese and French labels. |
 | [Side panel example](../plugins/side_panel/README.md) | Build a panel that runs inside OmniFile. |
 
