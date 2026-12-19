@@ -110,7 +110,7 @@ Copy the repository root as the app source root, keeping its platform directorie
 | --- | --- | --- | --- |
 | Lib-CodeEditor | `third_party/Lib-CodeEditor` submodule | `FOLIO_CODEEDITOR_SOURCE_DIR` | `FOLIO_FETCH_CODEEDITOR=ON` |
 
-A nonempty CMake cache value takes precedence over the environment variable of the same name. An explicit checkout takes precedence over fetching. Use absolute paths for external checkouts. CodeEditor now includes its editing core. CMake fetches SweetLine 2.0 at `31a5fe3f8411aada3324d1388312b1581d284ac9`, matching the CodeEditor preview. If you previously set `FETCHCONTENT_SOURCE_DIR_FREEIDE_SWEETLINE`, update that checkout or clear the override before configuring.
+A nonempty CMake cache value takes precedence over the environment variable of the same name. An explicit checkout takes precedence over fetching. Use absolute paths for external checkouts. CodeEditor now includes its editing core. OmniFile independently pins [SweetLine 2.0.0](https://github.com/FinalScave/SweetLine/releases/tag/2.0.0) at `0d0868064a4571406db9f5d4fd640dd27ce61b6b` for both the engine and the bundled language profiles. The CodeEditor preview has its own dependency pin. If you previously set `FETCHCONTENT_SOURCE_DIR_FREEIDE_SWEETLINE`, update that checkout or clear the override before configuring.
 
 For example, configure and build the extracted app on Linux with an installed HuxerUI SDK. Use the SDK's supported compiler and Linux system development dependencies, including GTK 4.14 or later.
 
@@ -128,4 +128,4 @@ FOLIO_FETCH_CODEEDITOR=ON \
   huxerui build android --sdk "$HUXERUI_HOME" --abi arm64-v8a --config release
 ```
 
-The Lib-CodeEditor fetch uses upstream commit `8aaabc3a4880b8e6b7f51c48d4a0b68b5e24c6bf`, matching the repository's submodule.
+The Lib-CodeEditor fetch uses upstream commit `2465fc4717c01bff730cdcebeefa160036a7549f`, matching the repository's submodule.

@@ -6,14 +6,15 @@ The checkout can contain local first-party edits; staging must ignore and preser
 
 import argparse
 import hashlib
-import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
 
 
-BASE = "4e67fd0c33a927f49727f22b90b02862ddd7d3ab"
 HELPER = Path(__file__).resolve().parents[1] / "CodeEditorModalInput.cmake"
+PROJECT = (HELPER.parents[1] / "CMakeLists.txt").read_text(encoding="utf-8")
+BASE = re.search(r"set\(freeide_editor_base ([0-9a-f]{40})\)", PROJECT).group(1)
 
 
 def git(source, *args):
@@ -26,6 +27,7 @@ def check(source, temporary):
     output = temporary / "staged-path.txt"
     script.write_text(
         'cmake_minimum_required(VERSION 3.24)\n'
+        f'set(freeide_editor_base {BASE})\n'
         f'set(freeide_codeeditor_source_dir [=[{source}]=])\n'
         f'set(CMAKE_BINARY_DIR [=[{temporary / "build"}]=])\n'
         f'include([=[{HELPER}]=])\n'
@@ -41,10 +43,8 @@ def check(source, temporary):
     assert "bool CancelComposition() const;" in controller.read_text(encoding="utf-8")
     assert "bool IsComposing() const;" in controller.read_text(encoding="utf-8")
     assert (staged / "HuxerUIProject.cmake").read_bytes() == git(source, "show", f"{BASE}:HuxerUIProject.cmake")
-    profile = Path("3dparty/SweetLine/syntaxes/cpp.json")
-    assert (staged / profile).read_bytes() == (source / profile).read_bytes()
-    if os.name != "nt":
-        assert (staged / "3dparty").is_symlink()
+    assert "std::string_view GetByteChunk(" in model.read_text(encoding="utf-8")
+    assert not (staged / "3dparty/SweetLine").exists()
     before = (model.stat().st_mtime_ns, hashlib.sha256(model.read_bytes()).digest())
     subprocess.run(["cmake", "-P", str(script)], check=True)
     assert output.read_text(encoding="utf-8") == str(staged)
@@ -64,7 +64,7 @@ def main():
         check(source, temporary)
     after = git(source, "status", "--porcelain=v1", "--untracked-files=all"), git(source, "diff", "HEAD", "--binary")
     assert before == after, "The upstream working tree changed"
-    print("Modal-input staging passed: isolated, pinned, idempotent, vendor profiles unchanged.")
+    print("Modal-input staging passed: isolated, pinned, idempotent, input and snapshot patches applied.")
 
 
 if __name__ == "__main__":

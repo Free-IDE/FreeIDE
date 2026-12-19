@@ -106,7 +106,7 @@ function(freeide_resolve_editor_source editor name default_path repository commi
     set(${output_variable} "${source_dir}" PARENT_SCOPE)
 endfunction()
 
-set(freeide_editor_base 8aaabc3a4880b8e6b7f51c48d4a0b68b5e24c6bf)
+set(freeide_editor_base 2465fc4717c01bff730cdcebeefa160036a7549f)
 freeide_resolve_editor_source(CODEEDITOR Lib-CodeEditor "third_party/Lib-CodeEditor"
         https://github.com/HuxerUI/Lib-CodeEditor.git "${freeide_editor_base}"
         freeide_codeeditor_source_dir)
@@ -145,7 +145,7 @@ huxerui_use_library(${PROJECT_NAME}
 # CodeEditor now embeds its own core. OmniFile still needs SweetLine's syntax profiles.
 FetchContent_Declare(freeide_sweetline
     GIT_REPOSITORY https://github.com/FinalScave/SweetLine.git
-    GIT_TAG 31a5fe3f8411aada3324d1388312b1581d284ac9
+    GIT_TAG 0d0868064a4571406db9f5d4fd640dd27ce61b6b # SweetLine 2.0.0
     GIT_SUBMODULES ""
     SOURCE_SUBDIR _freeide_source_only
 )
@@ -154,6 +154,10 @@ FetchContent_MakeAvailable(freeide_sweetline)
 if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
     set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
     set(SWEETLINE_BUILD_STATIC ON)
+    # Xcode consumes the archive directly through dependencies.rsp.
+    if (IOS)
+        set(SWEETLINE_MERGE_STATIC_LIBS ON)
+    endif ()
     set(SWEETLINE_BUILD_SHARED OFF)
     set(SWEETLINE_BUILD_TESTS OFF)
     set(SWEETLINE_BUILD_ANDROID_JNI OFF)
@@ -179,11 +183,6 @@ if (NOT HUXERUI_LIBRARY_GRAPH_ONLY)
         add_library(SweetLine3p::Oniguruma ALIAS freeide_ios_oniguruma)
     endif ()
     add_subdirectory("${freeide_sweetline_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/sweetline" EXCLUDE_FROM_ALL)
-
-    # SweetLine 2.0 uses std::unique_lock without including <mutex>.
-    set_property(SOURCE "${freeide_sweetline_SOURCE_DIR}/src/syntax.cpp"
-        TARGET_DIRECTORY sweetline_core_objects APPEND PROPERTY COMPILE_OPTIONS
-        "$<$<CXX_COMPILER_ID:MSVC>:/FImutex>" "$<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-include;mutex>")
 
     FetchContent_Declare(nlohmann_json
         URL https://codeload.github.com/nlohmann/json/tar.gz/refs/tags/v3.12.0
