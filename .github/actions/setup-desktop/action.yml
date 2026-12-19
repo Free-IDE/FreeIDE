@@ -21,7 +21,9 @@ runs:
         PROFILE: ${{ inputs.profile }}
       run: |
         case "$TARGET:$RUNNER_OS:$RUNNER_ARCH" in
-          linux-x86_64:Linux:X64|windows-x86_64:Windows:X64|macos-arm64:macOS:ARM64) ;;
+          linux-x86_64:Linux:X64|linux-arm64:Linux:ARM64) ;;
+          macos-arm64:macOS:ARM64|macos-x86_64:macOS:X64) ;;
+          windows-x86_64:Windows:X64) ;;
           *) echo "::error::Unsupported target $TARGET on $RUNNER_OS/$RUNNER_ARCH"; exit 1 ;;
         esac
         case "$PROFILE" in
@@ -62,7 +64,7 @@ runs:
         PROFILE: ${{ inputs.profile }}
       run: |
         scripts="$GITHUB_ACTION_PATH/../../scripts"
-        bash "$scripts/build_step.sh" bash "$scripts/setup_huxerui.sh" "${TARGET%%-*}" "$PROFILE"
+        bash "$scripts/build_step.sh" bash "$scripts/setup_huxerui.sh" "$TARGET" "$PROFILE"
 
     - name: Check the desktop build environment
       shell: bash

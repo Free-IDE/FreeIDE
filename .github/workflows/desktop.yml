@@ -17,10 +17,14 @@ jobs:
         include:
           - os: ubuntu-24.04
             slug: linux-x86_64
+          - os: ubuntu-24.04-arm
+            slug: linux-arm64
           - os: windows-2022
             slug: windows-x86_64
           - os: macos-15
             slug: macos-arm64
+          - os: macos-15-intel
+            slug: macos-x86_64
     defaults:
       run:
         shell: bash

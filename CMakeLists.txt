@@ -282,6 +282,8 @@ if(NOT HUXERUI_LIBRARY_GRAPH_ONLY)
         FetchContent_MakeAvailable(freeide_webview)
         huxerui_use_library(${PROJECT_NAME} TARGET HuxerUI::WebView PATH "${freeide_webview_SOURCE_DIR}")
         if (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND TARGET webview)
+            # The native WebView references CGRectZero on both Mac architectures.
+            target_link_libraries(${PROJECT_NAME} PRIVATE "-framework CoreGraphics")
             # Lib-WebView c147916 uses two cookie constants absent from Foundation.
             # Limit the literal keys to the affected Objective-C++ implementation.
             set_property(SOURCE "${freeide_webview_SOURCE_DIR}/platform/macos/src/webview_macos.mm"

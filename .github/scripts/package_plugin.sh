@@ -17,14 +17,14 @@ case "$FREEIDE_TARGET" in
             args+=("-DCMAKE_TOOLCHAIN_FILE=$(cygpath -m "$VCPKG_INSTALLATION_ROOT")/scripts/buildsystems/vcpkg.cmake"
                    -DVCPKG_TARGET_TRIPLET=x64-windows-static-md)
         fi ;;
-    linux-x86_64)
+    linux-x86_64|linux-arm64)
         if [[ "$plugin" == freeide-git ]]; then
             # Verify the glibc field before supplying libgit2's feature check.
             printf '%s\n' '#include <sys/stat.h>' 'long mtime(struct stat *s) { return s->st_mtim.tv_nsec; }' |
                 "$CC" -x c -fsyntax-only -
             args+=(-DHAVE_STRUCT_STAT_ST_MTIM=1)
         fi ;;
-    macos-arm64) ;;
+    macos-arm64|macos-x86_64) ;;
     *) echo "Unsupported plugin platform: $FREEIDE_TARGET" >&2; exit 2 ;;
 esac
 
@@ -44,6 +44,7 @@ package="plugin-build/packages/$plugin/Release"
 file="$output/$plugin-$FREEIDE_TARGET.hpk"
 "$sdk/hpk$suffix" bundle "$package" --output "$file"
 test -s "$file"
+python "$scripts/verify_native.py" "$FREEIDE_TARGET" "$file"
 cp "$sdk/LICENSE-Lib-PluginKit.txt" "$output/"
 case "$plugin" in
     freeide-git)

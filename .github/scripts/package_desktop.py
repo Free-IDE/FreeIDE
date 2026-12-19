@@ -10,11 +10,13 @@ import subprocess
 import tarfile
 import zipfile
 
+from verify_native import verify_binary
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_CMAKE = REPO_ROOT / "CMakeLists.txt"
 
-PLATFORMS = ("linux-x86_64", "windows-x86_64", "macos-arm64")
+PLATFORMS = ("linux-x86_64", "linux-arm64", "windows-x86_64", "macos-arm64", "macos-x86_64")
 
 
 def read_app_version():
@@ -70,13 +72,15 @@ def create_zip(source_dir, archive_path, arc_prefix):
     require_file(archive_path)
 
 
-def package_linux(dist_dir, version):
+def package_linux(dist_dir, version, target):
+    deb_arch, rpm_arch = ("arm64", "aarch64") if target == "linux-arm64" else ("amd64", "x86_64")
     linux_dist = REPO_ROOT / "dist" / "linux"
 
     # 1. AppImage
     run_huxerui_package("linux", ["-f", "appimage"])
     appimage = find_single(linux_dist, "*.AppImage")
-    target_appimage = dist_dir / f"FreeIDE-{version}-linux-x86_64.AppImage"
+    target_appimage = dist_dir / f"FreeIDE-{version}-{target}.AppImage"
+    verify_binary(target, appimage)
     shutil.copy2(appimage, target_appimage)
     target_appimage.chmod(target_appimage.stat().st_mode | 0o111)
 
@@ -92,22 +96,27 @@ def package_linux(dist_dir, version):
         with tempfile.TemporaryDirectory(prefix="freeide-portable-") as tmp:
             subprocess.run([str(target_appimage), "--appimage-extract"], cwd=tmp, check=True)
             extracted = Path(tmp) / "squashfs-root"
-            require_file(extracted / "usr" / "bin" / "FreeIDE")
+            verify_binary(target, extracted / "usr" / "bin" / "FreeIDE")
             copy_legal_files(extracted)
-            create_tar_xz(extracted, dist_dir / f"FreeIDE-{version}-linux-x86_64.tar.xz", f"FreeIDE-{version}-linux-x86_64")
+            create_tar_xz(extracted, dist_dir / f"FreeIDE-{version}-{target}.tar.xz", f"FreeIDE-{version}-{target}")
     else:
+        verify_binary(target, staging / "usr" / "bin" / "FreeIDE")
         copy_legal_files(staging)
-        create_tar_xz(staging, dist_dir / f"FreeIDE-{version}-linux-x86_64.tar.xz", f"FreeIDE-{version}-linux-x86_64")
+        create_tar_xz(staging, dist_dir / f"FreeIDE-{version}-{target}.tar.xz", f"FreeIDE-{version}-{target}")
 
     # 2. deb
     run_huxerui_package("linux", ["-f", "deb"])
     deb = find_single(linux_dist, "*.deb")
-    shutil.copy2(deb, dist_dir / f"FreeIDE-{version}-linux-amd64.deb")
+    if subprocess.check_output(["dpkg-deb", "-f", deb, "Architecture"], text=True).strip() != deb_arch:
+        raise RuntimeError(f"Unexpected Debian architecture for {target}")
+    shutil.copy2(deb, dist_dir / f"FreeIDE-{version}-linux-{deb_arch}.deb")
 
     # 3. rpm
     run_huxerui_package("linux", ["-f", "rpm"])
     rpm = find_single(linux_dist, "*.rpm")
-    shutil.copy2(rpm, dist_dir / f"FreeIDE-{version}-linux-x86_64.rpm")
+    if subprocess.check_output(["rpm", "-qp", "--qf", "%{ARCH}", rpm], text=True).strip() != rpm_arch:
+        raise RuntimeError(f"Unexpected RPM architecture for {target}")
+    shutil.copy2(rpm, dist_dir / f"FreeIDE-{version}-linux-{rpm_arch}.rpm")
 
 
 def package_windows(dist_dir, version):
@@ -122,30 +131,32 @@ def package_windows(dist_dir, version):
     staging = REPO_ROOT / ".huxerui" / "package" / "windows" / "release" / "staging"
     if not (staging / "FreeIDE.exe").is_file():
         raise RuntimeError(f"Expected staged Windows portable directory at {staging}")
+    verify_binary("windows-x86_64", staging / "FreeIDE.exe")
     copy_legal_files(staging)
     create_zip(staging, dist_dir / f"FreeIDE-{version}-windows-x86_64.zip", f"FreeIDE-{version}-windows-x86_64")
 
 
-def package_macos(dist_dir, version):
+def package_macos(dist_dir, version, target):
     mac_dist = REPO_ROOT / "dist" / "macos"
     run_huxerui_package("macos")
 
     # 1. macOS DMG
     dmg = find_single(mac_dist, "*.dmg")
-    shutil.copy2(dmg, dist_dir / f"FreeIDE-{version}-macos-arm64.dmg")
+    shutil.copy2(dmg, dist_dir / f"FreeIDE-{version}-{target}.dmg")
 
     # 2. macOS portable tar.xz (.app bundle)
     staging = REPO_ROOT / ".huxerui" / "package" / "macos" / "release" / "staging"
     app_bundle = staging / "FreeIDE.app"
     if not app_bundle.is_dir():
         raise RuntimeError(f"Expected staged FreeIDE.app at {app_bundle}")
+    verify_binary(target, app_bundle / "Contents" / "MacOS" / "FreeIDE")
     import tempfile
     with tempfile.TemporaryDirectory(prefix="freeide-macos-tar-") as tmp:
-        bundle_root = Path(tmp) / f"FreeIDE-{version}-macos-arm64"
+        bundle_root = Path(tmp) / f"FreeIDE-{version}-{target}"
         bundle_root.mkdir(parents=True)
         shutil.copytree(app_bundle, bundle_root / "FreeIDE.app", symlinks=True)
         copy_legal_files(bundle_root)
-        create_tar_xz(bundle_root, dist_dir / f"FreeIDE-{version}-macos-arm64.tar.xz", f"FreeIDE-{version}-macos-arm64")
+        create_tar_xz(bundle_root, dist_dir / f"FreeIDE-{version}-{target}.tar.xz", f"FreeIDE-{version}-{target}")
 
 
 def main():
@@ -158,12 +169,12 @@ def main():
     dist_dir = Path(args.dist)
     dist_dir.mkdir(parents=True, exist_ok=True)
 
-    if args.platform == "linux-x86_64":
-        package_linux(dist_dir, version)
+    if args.platform.startswith("linux-"):
+        package_linux(dist_dir, version, args.platform)
     elif args.platform == "windows-x86_64":
         package_windows(dist_dir, version)
-    elif args.platform == "macos-arm64":
-        package_macos(dist_dir, version)
+    elif args.platform.startswith("macos-"):
+        package_macos(dist_dir, version, args.platform)
 
     print("Packaged artifacts:")
     for path in sorted(dist_dir.iterdir()):

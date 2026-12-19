@@ -17,11 +17,13 @@ For an existing checkout, run `git submodule update --init --recursive`.
 
 The [desktop setup action](../.github/actions/setup-desktop/action.yml) selects the compiler and checks the host with `huxerui doctor`. FreeIDE uses the [CMake build system](https://github.com/HuxerUI/HuxerUI/blob/v0.8.0/docs/guide/getting-started.md#select-the-build-system). The [mcpp setup action](https://github.com/mcpp-community/setup-mcpp/tree/v1.0.1) is for the modules build, so desktop jobs skip mcpp and xlings.
 
+The app and the four native plugins use the same targets. On Linux and macOS, run `uname -m` before choosing an archive. Use `arm64` for `aarch64` or `arm64`, and `x86_64` for Intel or AMD x64. Install plugins matching the running app. The Windows SDK in [HuxerUI 0.8.0](https://github.com/HuxerUI/HuxerUI/releases/tag/v0.8.0) ships x64 only. Windows on ARM requires x64 emulation for both the app and its plugins.
+
 | Runner | Setup and upstream requirements |
 | --- | --- |
-| [Ubuntu 24.04 x64](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md) | [Linux setup](../.github/scripts/setup_linux.sh) selects Clang 19 for both host and plugins. The [GTK backend](https://github.com/HuxerUI/HuxerUI/blob/v0.8.0/docs/guide/platforms.md#linux) needs GTK 4.14+. App and test builds use [WebKitGTK 6.0](https://github.com/HuxerUI/Lib-WebView#linux-backend). Only tests need Xvfb. |
+| [Ubuntu 24.04 x64 and ARM64](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md) | [Linux setup](../.github/scripts/setup_linux.sh) selects Clang 19 for both host and plugins. The [GTK backend](https://github.com/HuxerUI/HuxerUI/blob/v0.8.0/docs/guide/platforms.md#linux) needs GTK 4.14+. App and test builds use [WebKitGTK 6.0](https://github.com/HuxerUI/Lib-WebView#linux-backend). Only tests need Xvfb. |
 | [Windows Server 2022 x64](https://github.com/actions/runner-images/blob/main/images/windows/Windows2022-Readme.md) | [MSVC developer shell](https://github.com/ilammy/msvc-dev-cmd) and the runner's .NET runtime for automatic WiX restoration. Lib-WebView downloads the WebView2 SDK at configure time. The HTML plugin uses the [vcpkg CMake toolchain](https://learn.microsoft.com/vcpkg/users/buildsystems/cmake-integration) with [x64-windows-static-md](https://learn.microsoft.com/vcpkg/users/platforms/windows) for static libxml2 and the shared CRT. Its [binary cache](https://learn.microsoft.com/vcpkg/reference/binarycaching) is separate from the SDK cache. |
-| [macOS 15 ARM64](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md) | Select Xcode 26.2 via `DEVELOPER_DIR`, with [macOS 12](https://github.com/HuxerUI/HuxerUI/blob/v0.8.0/docs/guide/platforms.md#macos) as the deployment target. |
+| [macOS 15 ARM64 and Intel](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md) | Select Xcode 26.2 via `DEVELOPER_DIR`, with [macOS 12](https://github.com/HuxerUI/HuxerUI/blob/v0.8.0/docs/guide/platforms.md#macos) as the deployment target. |
 
 ### Install and update the SDK
 
@@ -35,7 +37,7 @@ sh install.sh --version 0.8.0 --yes
 .\install.ps1 -Version 0.8.0 -Yes
 ```
 
-CI unpacks the official archives under the runner's temporary directory and sets `HUXERUI_HOME` and `PATH` for the job. Update the version and all three SHA-256 values in [setup_huxerui.sh](../.github/scripts/setup_huxerui.sh) together using each release asset's matching `.sha256` file. [Actions cache](https://github.com/actions/cache) stores downloads by target and installer digest. Every restore is checked before extraction. The script also checks the installed CLI version.
+CI unpacks the official archives under the runner's temporary directory and sets `HUXERUI_HOME` and `PATH` for the job. Update the version and all five SDK SHA-256 values in [setup_huxerui.sh](../.github/scripts/setup_huxerui.sh) together using each release asset's matching `.sha256` file. [Actions cache](https://github.com/actions/cache) stores downloads by target and installer digest. Every restore is checked before extraction. The script also checks the installed CLI version.
 
 [Linux packaging](https://github.com/HuxerUI/HuxerUI/blob/v0.8.0/docs/guide/packaging.md#linux-package-formats) uses the pinned [patchelf 0.19.0](https://github.com/NixOS/patchelf/releases/tag/0.19.0) and [appimagetool 1.9.1](https://github.com/AppImage/appimagetool/releases/tag/1.9.1) binaries. The former must take precedence over older copies bundled with CMake. CPack also needs dpkg-dev for DEB and rpmbuild for RPM. Use a native target distribution for release testing.
 

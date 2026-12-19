@@ -32,7 +32,7 @@ class DesktopSetup(unittest.TestCase):
                 archive.addfile(entry, io.BytesIO(data))
         digest = hashlib.sha256(self.payload.read_bytes()).hexdigest()
         self.script = self.root / "install.sh"
-        self.script.write_text(re.sub(r"(linux\).*?digest=)[a-f0-9]{64}", rf"\g<1>{digest}", source))
+        self.script.write_text(re.sub(r"(linux-(?:arm64|x86_64)\).*?digest=)[a-f0-9]{64}", rf"\g<1>{digest}", source))
         self.stub("curl", """
 while [ "$1" != --output ]; do shift; done
 echo fetch >> "$RUNNER_TEMP/calls"
@@ -53,7 +53,7 @@ cp "$RUNNER_TEMP/release.tar.gz" "$2"
             if attempt == 2:
                 cached, = (self.root / "freeide-downloads").iterdir()
                 cached.write_bytes(b"truncated")
-            result = self.install("linux", "test")
+            result = self.install("linux-x86_64", "test")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((self.root / "calls").read_text().count("fetch"), (1, 1, 2)[attempt])
         for entry, path in zip((self.root / "env").read_text().splitlines(),
@@ -63,11 +63,19 @@ cp "$RUNNER_TEMP/release.tar.gz" "$2"
 
     def test_bad_download_is_neither_cached_nor_activated(self):
         self.payload.write_bytes(b"broken")
-        result = self.install("linux", "test")
+        result = self.install("linux-x86_64", "test")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("FAILED", result.stdout)
         self.assertFalse(any((self.root / "freeide-downloads").iterdir()))
         self.assertFalse((self.root / "env").exists())
+
+    def test_linux_targets_use_distinct_native_sdk_archives(self):
+        for target in ("linux-arm64", "linux-x86_64"):
+            result = self.install(target, "plugin")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        downloads = self.root / "freeide-downloads"
+        self.assertEqual(len(list(downloads.glob("*linux-aarch64.tar.gz"))), 1)
+        self.assertEqual(len(list(downloads.glob("*linux-x86_64.tar.gz"))), 1)
 
     def test_unknown_host_stops_before_download(self):
         self.assertNotEqual(self.install("unknown").returncode, 0)
