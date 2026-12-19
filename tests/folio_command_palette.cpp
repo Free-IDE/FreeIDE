@@ -740,7 +740,8 @@ void SourceEditorFlow(const char* package_path) {
   ui.PressKey(Key::N, primary);
   const auto editor = ui.Find(UiSelector::Key("source-editor"));
   WaitForFixture(ui, [&] { return editor.Exists(); });
-  editor.Tap();
+  WaitForFixtureWithMessage(ui, [&] { return ui.ActiveTextInput().has_value(); },
+                            "A new document accepts typing without a pointer click");
   Send(ui, {{.kind = TextInputCommandKind::CommitText, .text = "int x;\n// 示例"}});
   const auto article = ui.FindSemantics(UiSemanticSelector::Identifier("article-editor"));
   if (article.One().value != "int x;\n// 示例") {
@@ -749,6 +750,12 @@ void SourceEditorFlow(const char* package_path) {
   ui.PressKey(Key::Z, primary);
   ui.Pump();
   Check(article.One().value.empty(), "Undo retains the source editor's editing history");
+  Send(ui, {{.kind = TextInputCommandKind::CommitText, .text = "a"}});
+  Send(ui, {{.kind = TextInputCommandKind::CommitText, .text = "b"}});
+  ui.PressKey(Key::Backspace);
+  Send(ui, {{.kind = TextInputCommandKind::UpdateComposition, .text = "zhong"}});
+  Send(ui, {{.kind = TextInputCommandKind::CommitText, .text = "中"}});
+  Check(article.One().value == "a中", "Sequential typing and IME commit preserve the insertion point");
   ui.Find(UiSelector::Key("file-menu")).Tap();
   const auto sample = ui.Find(UiSelector::Text("Load code sample"));
   Check(sample.Exists(), "The file menu offers a code sample");

@@ -1,3 +1,16 @@
+diff --git a/include/huxerui/codeeditor.h b/include/huxerui/codeeditor.h
+--- a/include/huxerui/codeeditor.h
++++ b/include/huxerui/codeeditor.h
+@@ -57,6 +57,9 @@
+   /// Sources consulted in registration order for custom newline actions.
+   std::vector<std::shared_ptr<NewLineActionProvider>> newline_action_providers;
+ 
++  /// Optional stable handle for the focusable editor canvas. Bind it only here.
++  std::optional<ViewHandle> focus_handle;
++
+  private:
+   static CoreOptions DefaultCoreOptions();
+ };
 diff --git a/include/huxerui/codeeditor/controller.h b/include/huxerui/codeeditor/controller.h
 --- a/include/huxerui/codeeditor/controller.h
 +++ b/include/huxerui/codeeditor/controller.h
@@ -216,6 +229,15 @@ diff --git a/src/codeeditor/codeeditor.cpp b/src/codeeditor/codeeditor.cpp
  namespace {
  
  template <class T>
+@@ -3637,7 +3637,7 @@
+   EditorOptions resolved = options;
+   if (!resolved.theme) resolved.theme = EditorTheme::Dark();
+   const auto cursor = UseState(PointerCursorKind::Text);
+-  const auto editor_anchor = UseViewHandle();
++  const auto editor_anchor = options.focus_handle.value_or(UseViewHandle());
+   const auto state = detail::EditorControllerAccess::State(controller);
+   return Canvas([](PaintContext&, Size) {})
+       .With(EditorBehavior{&UseTextMeasurer(), std::move(resolved), controller, UseEvents(), UseTaskScope(), UseMenu(),
 diff --git a/src/codeeditor/text_input_bridge.cpp b/src/codeeditor/text_input_bridge.cpp
 --- a/src/codeeditor/text_input_bridge.cpp
 +++ b/src/codeeditor/text_input_bridge.cpp

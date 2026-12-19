@@ -429,6 +429,7 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
 #endif
   ce::EditorOptions editor_options;
   editor_options.document = options.document;
+  editor_options.focus_handle = options.focus;
   const auto& preferences = settings->Get().editor;
   editor_options.settings.editor_text_size = static_cast<float>(preferences.text_size);
   editor_options.settings.font_family = CodeFontFamily(preferences);
@@ -560,7 +561,7 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
           cursor = event.cursor_position;
           if (navigation && navigation->line.Get() != event.cursor_position.line) navigation->line = event.cursor_position.line;
         })
-        .With(options.focus, Grow(), Enabled(options.available),
+        .With(Grow(), Enabled(options.available),
               Semantics{.role = SemanticRole::TextField, .label = l10n::document_editor,
                         // Match CodeEditor's full-text accessibility limit. For large documents
                         // the editor itself publishes a bounded window of visible text.

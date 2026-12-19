@@ -3054,6 +3054,13 @@ View CodeDocumentPage(WorkbenchActions actions, Tab tab, bool active) {
   const auto document_state = UseState(std::optional<ce::Document>{});
   if (!document_state.Get()) document_state = ce::Document::FromSnapshot(tab->content.Snapshot()->document);
   const bool available = active && !actions.workspace->closing.Get();
+  // Several split panes can be visible, but only the selected tab owns typing.
+  const bool selected = available && actions.workspace->selected.Get() == tab->id;
+  Lifecycle([focus, selected, tab] {
+    if (selected && !IsMobilePlatform() && !tab->IsReadOnly() && !tab->find->open) {
+      focus.RequestFocus();
+    }
+  }, selected);
   const auto name = tab->Name();
   const auto language = tab->IsReadOnly() ? std::string_view{} : SourceLanguageFor(name);
   auto source = SourceEditorPane(editor, {
