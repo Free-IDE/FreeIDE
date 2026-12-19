@@ -8,6 +8,7 @@
 #include <huxerui/file.h>
 #include <huxerui/geometry.h>
 #include <huxerui/window.h>
+#include <huxerui/gesture.h>
 
 namespace folio {
 
@@ -29,9 +30,13 @@ struct DesktopDropCallbacks {
   std::function<bool(huxerui::Point)> tab_drop{};
 };
 
-#if defined(_WIN32)
-std::function<void()> InstallWindowsDrop(huxerui::WindowHandle window, DesktopDropCallbacks callbacks);
-bool WindowsDropCanWrite(const huxerui::File& file, huxerui::FileType type);
-#endif
+// Native transports also handle folders and mixed batches, which FileDropTarget excludes.
+std::function<void()> InstallDesktopDrop(huxerui::WindowHandle window, DesktopDropCallbacks callbacks);
+bool DesktopDropCanWrite(const huxerui::File& file, huxerui::FileType type);
+void OnDesktopOpen(std::function<void(std::vector<huxerui::File>)> handler);
+
+// Resolve a completed gesture only. Canceled gestures never detach a tab.
+bool ShouldDetachTab(const huxerui::DragDropResult& result, huxerui::WindowHandle source,
+                     const std::vector<huxerui::WindowHandle>& windows);
 
 } // namespace folio

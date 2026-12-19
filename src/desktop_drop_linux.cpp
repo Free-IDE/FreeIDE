@@ -1,4 +1,5 @@
 #include "desktop_drop_linux.h"
+#include "desktop_drop.h"
 
 #if defined(__linux__) && !defined(__ANDROID__)
 
@@ -192,7 +193,7 @@ gboolean RemoveController(gpointer data) noexcept {
 
 } // namespace
 
-std::function<void()> InstallLinuxDrop(huxerui::WindowHandle window, DesktopDropCallbacks callbacks) {
+std::function<void()> InstallDesktopDrop(huxerui::WindowHandle window, DesktopDropCallbacks callbacks) {
   auto* native = huxerui::linux::GetPlatformWindow(window);
   auto* content = native ? gtk_window_get_child(native) : nullptr;
   if (!content || !callbacks.drop) return {};
@@ -226,7 +227,7 @@ std::function<void()> InstallLinuxDrop(huxerui::WindowHandle window, DesktopDrop
   return cleanup;
 }
 
-void OnLinuxOpen(std::function<void(std::vector<File>)> handler) {
+void OnDesktopOpen(std::function<void(std::vector<File>)> handler) {
   if (!launch) return;
   launch->handler = std::move(handler);
   if (!launch->startup.empty()) launch->handler(std::move(launch->startup));
@@ -267,28 +268,35 @@ int RunLinuxDesktop(int argc, char* argv[]) {
   return result;
 }
 
-bool LinuxDropCanWrite(const File& file, FileType type) {
+bool DesktopDropCanWrite(const File& file, FileType type) {
   if (type != FileType::File && type != FileType::Directory) return false;
   const auto path = file.Path();
   const bool directory = type == FileType::Directory;
   return faccessat(AT_FDCWD, path.c_str(), directory ? W_OK | X_OK : W_OK, AT_EACCESS) == 0;
 }
 
-bool LinuxPointerOutsideApplication(const std::vector<huxerui::WindowHandle>& windows) {
+std::optional<bool> PointerOutsideDesktopWindows(const std::vector<huxerui::WindowHandle>& windows) {
   auto* display = gdk_display_get_default();
   auto* seat = display ? gdk_display_get_default_seat(display) : nullptr;
   auto* pointer = seat ? gdk_seat_get_pointer(seat) : nullptr;
-  if (!pointer) return false;
+  if (!pointer) return std::nullopt;
 
-  double x = 0.0;
-  double y = 0.0;
-  auto* surface = gdk_device_get_surface_at_position(pointer, &x, &y);
-  if (!surface) return true;
+  // A drag grab can still report the source surface after crossing its edge.
+  // Query the device in each mapped window's own logical coordinates.
+  bool checked = false;
   for (const auto& handle : windows) {
     auto* window = huxerui::linux::GetPlatformWindow(handle);
-    if (!window || !gtk_widget_get_visible(GTK_WIDGET(window)) || !gtk_widget_get_realized(GTK_WIDGET(window))) continue;
-    if (gtk_native_get_surface(GTK_NATIVE(window)) == surface) return false;
+    if (!window || !gtk_widget_get_mapped(GTK_WIDGET(window))) continue;
+    auto* surface = gtk_native_get_surface(GTK_NATIVE(window));
+    if (!surface) continue;
+    checked = true;
+    double x = 0, y = 0;
+    if (gdk_surface_get_device_position(surface, pointer, &x, &y, nullptr) &&
+        x >= 0 && y >= 0 && x < gdk_surface_get_width(surface) && y < gdk_surface_get_height(surface)) {
+      return false;
+    }
   }
+  if (!checked) return std::nullopt;
   return true;
 }
 

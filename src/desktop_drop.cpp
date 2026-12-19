@@ -187,7 +187,7 @@ class ExplorerDropTarget final : public IDropTarget {
 
 } // namespace
 
-std::function<void()> InstallWindowsDrop(huxerui::WindowHandle window, DesktopDropCallbacks callbacks) {
+std::function<void()> InstallDesktopDrop(huxerui::WindowHandle window, DesktopDropCallbacks callbacks) {
   const auto hwnd = huxerui::windows::GetPlatformWindow(window);
   if (!hwnd) return {};
   // The SDK registers its own IDropTarget before mounting the application. That receiver
@@ -202,7 +202,7 @@ std::function<void()> InstallWindowsDrop(huxerui::WindowHandle window, DesktopDr
   return SUCCEEDED(result) ? std::move(cleanup) : std::function<void()>{};
 }
 
-bool WindowsDropCanWrite(const File& file, huxerui::FileType type) {
+bool DesktopDropCanWrite(const File& file, huxerui::FileType type) {
   const auto path = file.Path();
   const std::filesystem::path native(std::u8string_view(reinterpret_cast<const char8_t*>(path.data()), path.size()));
   const bool directory = type == huxerui::FileType::Directory;
@@ -214,5 +214,47 @@ bool WindowsDropCanWrite(const File& file, huxerui::FileType type) {
   return true;
 }
 
+std::optional<bool> PointerOutsideDesktopWindows(const std::vector<huxerui::WindowHandle>& windows) {
+  POINT cursor{};
+  if (!GetCursorPos(&cursor)) return std::nullopt;
+  for (const auto& window : windows) {
+    const auto hwnd = huxerui::windows::GetPlatformWindow(window);
+    RECT rect{};
+    if (hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd) && GetWindowRect(hwnd, &rect) &&
+        PtInRect(&rect, cursor)) return false;
+  }
+  return true;
+}
+
 } // namespace folio
 #endif
+
+namespace folio {
+
+#if !defined(__linux__) || defined(__ANDROID__)
+void OnDesktopOpen(std::function<void(std::vector<huxerui::File>)>) {}
+#endif
+
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+std::optional<bool> PointerOutsideDesktopWindows(const std::vector<huxerui::WindowHandle>& windows);
+#else
+std::function<void()> InstallDesktopDrop(huxerui::WindowHandle, DesktopDropCallbacks) { return {}; }
+bool DesktopDropCanWrite(const huxerui::File&, huxerui::FileType) { return false; }
+std::optional<bool> PointerOutsideDesktopWindows(const std::vector<huxerui::WindowHandle>&) { return {}; }
+#endif
+
+bool ShouldDetachTab(const huxerui::DragDropResult& result, huxerui::WindowHandle source,
+                     const std::vector<huxerui::WindowHandle>& windows) {
+  if (result.dropped) return false;
+  if (result.released_outside_application) return true;
+  if (result.drag.device_kind == huxerui::PointerDeviceKind::Mouse) {
+    if (auto outside = PointerOutsideDesktopWindows(windows)) return *outside;
+  }
+  // Touch and pen drags stay local to the source and have no desktop mouse position.
+  const auto point = result.drag.window_position;
+  const auto size = source.ClientSize();
+  return size.width > 0 && size.height > 0 &&
+      (point.x < 0 || point.y < 0 || point.x >= size.width || point.y >= size.height);
+}
+
+} // namespace folio

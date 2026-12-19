@@ -27,10 +27,6 @@
 #include "desktop_drop.h"
 #if defined(_WIN32)
 #include "tab_drag_preview_windows.h"
-#include <huxerui/windows/platform_registry.h>
-#endif
-#if defined(__linux__) && !defined(__ANDROID__)
-#include "desktop_drop_linux.h"
 #endif
 #include "drop_copy.h"
 #include "drop_feedback.h"
@@ -1307,7 +1303,7 @@ void WorkbenchActions::FinishTabDrag(const EditorTabDrag& drag, bool detach) con
       if (const auto owner = destination.first.lock()) self.MoveTab(drag, owner, destination.second);
     });
   } else if (detach) {
-    tasks.Post([self = *this, drag] { self.DetachTab(drag); });
+    application_tasks.Post([self = *this, drag] { self.DetachTab(drag); });
   }
 }
 
@@ -1655,13 +1651,7 @@ void WorkbenchActions::OpenDroppedPaths(std::vector<File> paths, std::optional<D
       }
       const auto type = info.Value().type;
       if (type != FileType::Directory && type != FileType::File) continue;
-#if defined(_WIN32)
-      const bool writable = co_await RunWorker(WindowsDropCanWrite, path, type);
-#elif defined(__linux__) && !defined(__ANDROID__)
-      const bool writable = co_await RunWorker(LinuxDropCanWrite, path, type);
-#else
-      const bool writable = false;
-#endif
+      const bool writable = co_await RunWorker(DesktopDropCanWrite, path, type);
       FileSource source(path, type, writable);
       if (type == FileType::Directory) {
         co_await self.OpenDirectory(std::move(source), {});
@@ -3459,37 +3449,12 @@ View FileTabBar(WorkbenchActions actions, const DockTabBarContext& group, MenuHa
 #endif
         })
         .On<DragSourceEvents::Ended>([actions, drag](const DragDropResult& event) {
-          bool outside = event.released_outside_application;
-#if defined(_WIN32)
-          // OLE sees the preview window as a process window. Only actual editor windows count here.
-          if (!event.dropped && event.drag.device_kind == PointerDeviceKind::Mouse) {
-            POINT cursor{};
-            if (GetCursorPos(&cursor)) {
-              outside = true;
-              for (const auto& weak : actions.folio->windows) {
-                const auto owner = weak.lock();
-                if (!owner || !owner->window) continue;
-                const auto hwnd = windows::GetPlatformWindow(*owner->window);
-                RECT rect{};
-                if (hwnd && IsWindowVisible(hwnd) && !IsIconic(hwnd) && GetWindowRect(hwnd, &rect) &&
-                    PtInRect(&rect, cursor)) {
-                  outside = false;
-                  break;
-                }
-              }
-            }
+          std::vector<WindowHandle> windows;
+          for (const auto& weak : actions.folio->windows) {
+            const auto owner = weak.lock();
+            if (owner && owner->window && owner->window->IsOpen()) windows.push_back(*owner->window);
           }
-#elif defined(__linux__) && !defined(__ANDROID__)
-          if (!event.dropped && event.drag.device_kind == PointerDeviceKind::Mouse) {
-            std::vector<WindowHandle> windows;
-            for (const auto& weak : actions.folio->windows) {
-              const auto owner = weak.lock();
-              if (owner && owner->window && owner->window->IsOpen()) windows.push_back(*owner->window);
-            }
-            outside = outside || LinuxPointerOutsideApplication(windows);
-          }
-#endif
-          actions.FinishTabDrag(drag, outside && !event.dropped);
+          actions.FinishTabDrag(drag, ShouldDetachTab(event, actions.window, windows));
         })
         .On<DragSourceEvents::Canceled>([actions, drag](const DragEvent&) {
           actions.FinishTabDrag(drag, false);
@@ -4841,8 +4806,7 @@ void InstallFolioWithWorkspace(ApplicationContext& context, std::shared_ptr<Work
   folio->settings->plugins = folio->file_plugins;
 #endif
   context.Provide(folio->settings);
-#if defined(__linux__) && !defined(__ANDROID__)
-  OnLinuxOpen([weak = std::weak_ptr(folio)](std::vector<File> paths) {
+  OnDesktopOpen([weak = std::weak_ptr(folio)](std::vector<File> paths) {
     if (auto state = weak.lock()) {
       if (paths.empty()) {
         if (auto owner = state->ActivationWindow()) owner->window->Activate();
@@ -4853,7 +4817,6 @@ void InstallFolioWithWorkspace(ApplicationContext& context, std::shared_ptr<Work
       });
     }
   });
-#endif
   if (const auto& startup = application.StartupActivation()) folio->QueueActivation(*startup);
   context.OnActivation([folio](ApplicationActivation activation) { folio->QueueActivation(activation); });
 }
@@ -5019,7 +4982,6 @@ View Workbench(State<WorkbenchKeyHandler> dispatch) {
     }
   }, can_open_activated, folio->window_revision.Get(), window_state);
   window.OnCloseRequest([actions] { return actions.OnCloseRequest(); }, workspace);
-#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
   Lifecycle([actions] {
     const auto install = [actions] {
       DesktopDropCallbacks callbacks{
@@ -5032,11 +4994,7 @@ View Workbench(State<WorkbenchKeyHandler> dispatch) {
             return drag && actions.DropTabAt(*drag, point);
           },
       };
-#if defined(_WIN32)
-      return InstallWindowsDrop(actions.window, std::move(callbacks));
-#else
-      return InstallLinuxDrop(actions.window, std::move(callbacks));
-#endif
+      return InstallDesktopDrop(actions.window, std::move(callbacks));
     };
     auto cleanup = std::make_shared<std::function<void()>>(install());
     if (!*cleanup) {
@@ -5046,7 +5004,6 @@ View Workbench(State<WorkbenchKeyHandler> dispatch) {
     }
     return [cleanup] { if (*cleanup) (*cleanup)(); };
   }, workspace);
-#endif
 
   const auto on_key = [actions, settings](const KeyEvent& event) {
 #ifdef FREEIDE_HAS_BUILTIN_TERMINAL
