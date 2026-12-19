@@ -82,6 +82,11 @@ std::string LowerAscii(std::string_view text) {
   return lower;
 }
 
+bool IsPluginArchiveName(std::string_view name) {
+  const auto lower = LowerAscii(name);
+  return lower.ends_with(".hpk") || lower.ends_with(".zip");
+}
+
 std::string_view SourceLanguageFor(std::string_view name) {
   static constexpr std::pair<std::string_view, std::string_view> languages[]{
       {"c", "c"}, {"h", "c"}, {"cc", "cpp"}, {"cpp", "cpp"}, {"cxx", "cpp"}, {"hpp", "cpp"},
@@ -694,6 +699,7 @@ public:
 #ifdef FREEIDE_HAS_PLUGINKIT
   void ShowPlugins() const;
   void PickPlugin() const;
+  void InstallDroppedPlugin(File file) const;
   Task<void> ConfirmPluginSource(std::shared_ptr<const PluginSourceSnapshot> source, std::string filename) const;
   void ConfirmRemovePlugin(std::shared_ptr<FilePlugins> plugins, std::string id, std::string digest) const;
 #endif
@@ -1547,6 +1553,16 @@ bool WorkbenchActions::DropPaths(Point point, std::vector<File> paths) const {
   const auto hit = workspace->drop_layout->Hit(point);
   if (!hit) return false;
   if (hit->area.kind == DropArea::Kind::Editor) {
+#ifdef FREEIDE_HAS_PLUGINKIT
+    if (paths.size() == 1) {
+      if (IsPluginArchiveName(paths.front().Name())) {
+        tasks.Post([self = *this, file = std::move(paths.front())]() mutable {
+          self.InstallDroppedPlugin(std::move(file));
+        });
+        return true;
+      }
+    }
+#endif
     tasks.Post([self = *this, paths = std::move(paths), hit = *hit]() mutable {
       self.InspectDroppedPaths(std::move(paths), hit);
     });
@@ -2215,29 +2231,24 @@ std::shared_ptr<const PluginSourceSnapshot> CreatePluginSnapshot(const File& tem
   return snapshot;
 }
 
-Task<std::shared_ptr<const PluginSourceSnapshot>> SnapshotPluginSource(
-    FileReference file, File temporary, std::string invalid_name) {
-  const auto name = LowerAscii(file.Name());
-  if (file.Type() != FileType::File || (!name.ends_with(".hpk") && !name.ends_with(".zip"))) {
-    throw std::runtime_error(std::move(invalid_name));
-  }
-  constexpr std::uint64_t max_bytes = 8ULL * 1024 * 1024 * 1024;
-  const auto size = file.Size();
-  if (size && *size > max_bytes) throw std::runtime_error("Plugin bundle exceeds 8 GiB");
+constexpr std::uint64_t max_plugin_bundle_bytes = 8ULL * 1024 * 1024 * 1024;
+
+Task<std::shared_ptr<const PluginSourceSnapshot>> CopyPluginSource(
+    AsyncInputStream input, File temporary) {
   const auto snapshot = co_await RunWorker(CreatePluginSnapshot, temporary);
   auto output = co_await RunWorker([](std::shared_ptr<const PluginSourceSnapshot> source) {
     auto opened = source->bundle.OpenRandomAccess(FileAccessMode::WriteOnly, FileOpenMode::CreateNew);
     if (!opened.Succeeded()) throw std::runtime_error(opened.Error().message);
     return std::make_shared<RandomAccessStream>(std::move(opened.Value()));
   }, snapshot);
-  auto input = co_await file.OpenReadAsync();
-  if (!input.Succeeded()) throw std::runtime_error(input.Error().message);
   std::uint64_t written = 0;
   for (;;) {
-    auto chunk = co_await input.Value().ReadAsync(64 * 1024);
+    auto chunk = co_await input.ReadAsync(64 * 1024);
     if (!chunk.Succeeded()) throw std::runtime_error(chunk.Error().message);
     if (chunk.Value().empty()) break;
-    if (chunk.Value().size() > max_bytes - written) throw std::runtime_error("Plugin bundle exceeds 8 GiB");
+    if (chunk.Value().size() > max_plugin_bundle_bytes - written) {
+      throw std::runtime_error("Plugin bundle exceeds 8 GiB");
+    }
     const auto length = chunk.Value().size();
     co_await RunWorker([](std::shared_ptr<const PluginSourceSnapshot> source,
                          std::shared_ptr<RandomAccessStream> stream, std::uint64_t offset, Bytes bytes) {
@@ -2252,6 +2263,31 @@ Task<std::shared_ptr<const PluginSourceSnapshot>> SnapshotPluginSource(
     if (!result.Succeeded()) throw std::runtime_error(result.Error().message);
   }, snapshot, output);
   co_return snapshot;
+}
+
+Task<std::shared_ptr<const PluginSourceSnapshot>> SnapshotPluginSource(
+    FileReference file, File temporary, std::string invalid_name) {
+  if (file.Type() != FileType::File || !IsPluginArchiveName(file.Name())) {
+    throw std::runtime_error(std::move(invalid_name));
+  }
+  if (const auto size = file.Size(); size && *size > max_plugin_bundle_bytes) {
+    throw std::runtime_error("Plugin bundle exceeds 8 GiB");
+  }
+  auto input = co_await file.OpenReadAsync();
+  if (!input.Succeeded()) throw std::runtime_error(input.Error().message);
+  co_return co_await CopyPluginSource(std::move(input.Value()), std::move(temporary));
+}
+
+Task<std::shared_ptr<const PluginSourceSnapshot>> SnapshotPluginSource(
+    File file, File temporary, std::string invalid_name) {
+  if (!IsPluginArchiveName(file.Name())) throw std::runtime_error(std::move(invalid_name));
+  const auto info = co_await file.StatAsync();
+  if (!info.Succeeded()) throw std::runtime_error(info.Error().message);
+  if (info.Value().type != FileType::File) throw std::runtime_error(std::move(invalid_name));
+  if (info.Value().size > max_plugin_bundle_bytes) throw std::runtime_error("Plugin bundle exceeds 8 GiB");
+  auto input = co_await file.OpenReadAsync();
+  if (!input.Succeeded()) throw std::runtime_error(input.Error().message);
+  co_return co_await CopyPluginSource(std::move(input.Value()), std::move(temporary));
 }
 
 PluginPackagePreview ReadPluginPreview(const huxerui::pluginkit::PackageInspection& inspection, std::string filename) {
@@ -2324,6 +2360,30 @@ Task<void> InstallPluginSource(std::shared_ptr<FilePlugins> plugins,
 }
 
 } // namespace
+
+void WorkbenchActions::InstallDroppedPlugin(File file) const {
+  const auto plugins = folio->file_plugins;
+  if (!Available() || !plugins || !plugins->ready.Get() || plugins->package_work.Get() != FilePlugins::PackageWork::Idle) {
+    ShowChoices(l10n::plugins_title, resources->GetString(l10n::plugins_unavailable), {{l10n::close, [] {}}});
+    return;
+  }
+  Launch(true, [self = *this, plugins, file = std::move(file)]() mutable -> Task<void> {
+    using Work = FilePlugins::PackageWork;
+    if (!self.folio->temporary_directory) throw std::runtime_error("Temporary plugin storage is unavailable");
+    if (plugins->package_work.Get() != Work::Idle) co_return;
+    plugins->package_work = Work::Inspecting;
+    struct ResetInspection {
+      std::shared_ptr<FilePlugins> plugins;
+      ~ResetInspection() { plugins->package_work = Work::Idle; }
+    } reset{plugins};
+    const auto filename = file.Name();
+    auto source = co_await SnapshotPluginSource(std::move(file), *self.folio->temporary_directory,
+        self.resources->GetString(l10n::plugins_choose_archive));
+    co_await self.ConfirmPluginSource(std::move(source), filename);
+  }, [self = *this](std::string error) {
+    self.ShowChoices(l10n::plugins_title, std::move(error), {{l10n::close, [] {}}});
+  });
+}
 
 void WorkbenchActions::PickPlugin() const {
   const auto plugins = folio->file_plugins;
@@ -3401,6 +3461,15 @@ View FileTabBar(WorkbenchActions actions, const DockTabBarContext& group, MenuHa
                 }
               }
             }
+          }
+#elif defined(__linux__) && !defined(__ANDROID__)
+          if (!event.dropped && event.drag.device_kind == PointerDeviceKind::Mouse) {
+            std::vector<WindowHandle> windows;
+            for (const auto& weak : actions.folio->windows) {
+              const auto owner = weak.lock();
+              if (owner && owner->window && owner->window->IsOpen()) windows.push_back(*owner->window);
+            }
+            outside = outside || LinuxPointerOutsideApplication(windows);
           }
 #endif
           actions.FinishTabDrag(drag, outside && !event.dropped);

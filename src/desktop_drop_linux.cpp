@@ -213,5 +213,23 @@ bool LinuxDropCanWrite(const File& file, FileType type) {
   return faccessat(AT_FDCWD, path.c_str(), directory ? W_OK | X_OK : W_OK, AT_EACCESS) == 0;
 }
 
+bool LinuxPointerOutsideApplication(const std::vector<huxerui::WindowHandle>& windows) {
+  auto* display = gdk_display_get_default();
+  auto* seat = display ? gdk_display_get_default_seat(display) : nullptr;
+  auto* pointer = seat ? gdk_seat_get_pointer(seat) : nullptr;
+  if (!pointer) return false;
+
+  double x = 0.0;
+  double y = 0.0;
+  auto* surface = gdk_device_get_surface_at_position(pointer, &x, &y);
+  if (!surface) return true;
+  for (const auto& handle : windows) {
+    auto* window = huxerui::linux::GetPlatformWindow(handle);
+    if (!window || !gtk_widget_get_visible(GTK_WIDGET(window)) || !gtk_widget_get_realized(GTK_WIDGET(window))) continue;
+    if (gtk_native_get_surface(GTK_NATIVE(window)) == surface) return false;
+  }
+  return true;
+}
+
 } // namespace folio
 #endif

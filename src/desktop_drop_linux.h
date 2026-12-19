@@ -11,6 +11,7 @@ std::function<void()> InstallLinuxDrop(huxerui::WindowHandle window, DesktopDrop
 
 // Tests effective write access without modifying the entry or its directory.
 bool LinuxDropCanWrite(const huxerui::File& file, huxerui::FileType type);
+bool LinuxPointerOutsideApplication(const std::vector<huxerui::WindowHandle>& windows);
 
 } // namespace folio
 #endif
