@@ -38,6 +38,8 @@ struct DesktopLaunch {
         g_free(path);
       }
     }
+    // An empty activation requests a window. Unsupported URIs are not activations.
+    if (paths.empty()) return;
     if (handler) handler(std::move(paths));
     else startup = std::move(paths);
   }

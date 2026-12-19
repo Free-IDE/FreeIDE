@@ -4803,10 +4803,24 @@ void InstallFolioWithWorkspace(ApplicationContext& context, std::shared_ptr<Work
   folio->settings->plugins = folio->file_plugins;
 #endif
   context.Provide(folio->settings);
-  OnDesktopOpen([weak = std::weak_ptr(folio)](std::vector<File> paths) {
+  OnDesktopOpen([weak = std::weak_ptr(folio), application, tasks = UseApplicationTaskScope()](std::vector<File> paths) {
     if (auto state = weak.lock()) {
       if (paths.empty()) {
-        if (auto owner = state->ActivationWindow()) owner->window->Activate();
+        // A second launcher invocation without files requests a separate workspace.
+        // Defer until the current GTK signal and any window installation have finished.
+        tasks.Post([weak, application] {
+          const auto state = weak.lock();
+          if (!state) return;
+          if (application.SupportsMultipleWindows()) {
+            try {
+              application.OpenWindow(App, FolioWindowOptions());
+              return;
+            } catch (const std::exception& error) {
+              std::fprintf(stderr, "OmniFile: cannot open window: %s\n", error.what());
+            }
+          }
+          if (auto owner = state->ActivationWindow()) owner->window->Activate();
+        });
         return;
       }
       state->pending_paths.Update([&](auto& pending) {
