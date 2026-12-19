@@ -1,34 +1,48 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# CI can use the unpacked release without modifying the runner's profile.
+# The archives are pinned to the same ABI for the host and every plugin.
+# See docs/build.md for the upstream installers and release checksums.
 version=0.8.0
-case "$1" in
+case "${1:-}" in
     linux)   package=linux-x86_64.tar.gz; digest=498ff187b05e742dfb24e10e152c734fcd33052f4b8fec0d5e0c7b680631e9c2 ;;
     macos)   package=macos-arm64.tar.gz; digest=84ef20eb9cba99c543f512386550b7a1173a585f5538bf03b259b9e8438f74f5 ;;
     windows) package=windows-x86_64.zip; digest=0ad96b22f3f6b10c1c1b16cb9f70d82dabf5454e53e20eec53616756f3cafa43 ;;
-    *) echo "Unsupported SDK target: $1" >&2; exit 1 ;;
+    *) echo "Unsupported SDK host: ${1:-missing}" >&2; exit 2 ;;
 esac
 
-archive="huxerui-sdk-$version-$package"
 temp="$RUNNER_TEMP"
 if [[ "$1" == windows ]]; then
     temp=$(cygpath -u "$temp")
 fi
+cache="$temp/freeide-downloads"
+mkdir -p "$cache"
 dir=$(mktemp -d "$temp/huxerui.XXXXXXXX")
-curl --fail --location --retry 3 --retry-delay 5 \
-    "https://github.com/HuxerUI/HuxerUI/releases/download/v$version/$archive" \
-    --output "$dir/$archive"
-if [[ "$1" == macos ]]; then
-    (cd "$dir" && echo "$digest  $archive" | shasum -a 256 -c -)
-else
-    (cd "$dir" && echo "$digest  $archive" | sha256sum -c -)
-fi
+checksum=(sha256sum)
+if [[ "$1" == macos ]]; then checksum=(shasum -a 256); fi
+
+verify() {
+    printf '%s  %s\n' "$1" "$2" | "${checksum[@]}" -c -
+}
+
+download() {
+    local url=$1 sha=$2 file="$cache/${1##*/}"
+    if [[ -f "$file" ]] && verify "$sha" "$file"; then
+        return
+    fi
+    curl --fail --location --show-error --silent --retry 3 --connect-timeout 30 \
+        --output "$dir/download" "$url"
+    verify "$sha" "$dir/download"
+    mv -f "$dir/download" "$file"
+}
+
+archive="huxerui-sdk-$version-$package"
+download "https://github.com/HuxerUI/HuxerUI/releases/download/v$version/$archive" "$digest"
 mkdir "$dir/sdk"
 if [[ "$1" == windows ]]; then
-    python -m zipfile -e "$(cygpath -m "$dir/$archive")" "$(cygpath -m "$dir/sdk")"
+    python -m zipfile -e "$(cygpath -m "$cache/$archive")" "$(cygpath -m "$dir/sdk")"
 else
-    tar -xzf "$dir/$archive" -C "$dir/sdk"
+    tar -xzf "$cache/$archive" -C "$dir/sdk"
 fi
 
 sdk="$dir/sdk"
@@ -40,7 +54,10 @@ if [[ ! -f "$sdk/include/huxerui/huxerui.h" ]]; then
         fi
     done
 fi
-test -f "$sdk/include/huxerui/huxerui.h"
+if [[ ! -f "$sdk/include/huxerui/huxerui.h" ]]; then
+    echo "SDK header missing in $archive" >&2
+    exit 1
+fi
 cli="$sdk/bin/huxerui"
 if [[ "$1" == windows ]]; then
     cli="$cli.exe"
@@ -55,3 +72,18 @@ fi
 printf 'HUXERUI_HOME=%s\n' "$sdk" >> "$GITHUB_ENV"
 printf '%s/bin\n' "$sdk" >> "$GITHUB_PATH"
 printf 'HuxerUI %s SDK: %s\n' "$version" "$sdk"
+
+if [[ "$1" == linux && "${2:-}" == package ]]; then
+    archive=patchelf-0.19.0-x86_64.tar.gz
+    download "https://github.com/NixOS/patchelf/releases/download/0.19.0/$archive" \
+        a493df96abeecee55d539071e9bace94d32458a3baf54d9495da94f44c647d86
+    download "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage" \
+        ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+    tar -xzf "$cache/$archive" -C "$dir" ./bin/patchelf
+    install -m 0755 "$cache/appimagetool-x86_64.AppImage" "$dir/bin/appimagetool"
+    "$dir/bin/patchelf" --version
+    # HuxerUI prepends its CMake directory, which can contain an old patchelf.
+    printf '%s/bin\n' "$dir" >> "$GITHUB_PATH"
+    printf 'APPIMAGE_EXTRACT_AND_RUN=1\nCMAKE_PROGRAM_PATH=%s/bin%s\n' \
+        "$dir" "${CMAKE_PROGRAM_PATH:+:$CMAKE_PROGRAM_PATH}" >> "$GITHUB_ENV"
+fi

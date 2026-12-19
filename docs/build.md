@@ -11,6 +11,46 @@ cd FreeIDE
 
 For an existing checkout, run `git submodule update --init --recursive`.
 
+## Desktop builds on GitHub Actions
+
+[CI](../.github/workflows/ci.yml) validates the workflows and scripts before running the Linux C++ suite and [desktop packaging](../.github/workflows/desktop.yml). A version tag reuses that packaging workflow for releases. The [HTML preview](../.github/workflows/html-preview.yml) and standalone plugin repositories call the [plugin workflow](../.github/workflows/plugin.yml) on push or manual dispatch. Each job uploads its own artifacts for 14 days.
+
+The [desktop setup action](../.github/actions/setup-desktop/action.yml) selects the compiler and checks the host with `huxerui doctor`. FreeIDE uses the [CMake build system](https://github.com/HuxerUI/HuxerUI/blob/v0.8.0/docs/guide/getting-started.md#select-the-build-system). The [mcpp setup action](https://github.com/mcpp-community/setup-mcpp/tree/v1.0.1) is for the modules build, so desktop jobs skip mcpp and xlings.
+
+| Runner | Setup and upstream requirements |
+| --- | --- |
+| [Ubuntu 24.04 x64](https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md) | [Linux setup](../.github/scripts/setup_linux.sh) selects Clang 19 for both host and plugins. The [GTK backend](https://github.com/HuxerUI/HuxerUI/blob/v0.8.0/docs/guide/platforms.md#linux) needs GTK 4.14+. App and test builds use [WebKitGTK 6.0](https://github.com/HuxerUI/Lib-WebView#linux-backend). Only tests need Xvfb. |
+| [Windows Server 2022 x64](https://github.com/actions/runner-images/blob/main/images/windows/Windows2022-Readme.md) | [MSVC developer shell](https://github.com/ilammy/msvc-dev-cmd) and the runner's .NET runtime for automatic WiX restoration. Lib-WebView downloads the WebView2 SDK at configure time. The HTML plugin uses the [vcpkg CMake toolchain](https://learn.microsoft.com/vcpkg/users/buildsystems/cmake-integration) with [x64-windows-static-md](https://learn.microsoft.com/vcpkg/users/platforms/windows) for static libxml2 and the shared CRT. Its [binary cache](https://learn.microsoft.com/vcpkg/reference/binarycaching) is separate from the SDK cache. |
+| [macOS 15 ARM64](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-arm64-Readme.md) | Select Xcode 26.2 via `DEVELOPER_DIR`, with [macOS 12](https://github.com/HuxerUI/HuxerUI/blob/v0.8.0/docs/guide/platforms.md#macos) as the deployment target. |
+
+### Install and update the SDK
+
+The [official installers](https://github.com/HuxerUI/HuxerUI/blob/v0.8.0/docs/guide/installation.md) default to the latest SDK. For a local installation matching CI, download the installer for your host from the [0.8.0 release](https://github.com/HuxerUI/HuxerUI/releases/tag/v0.8.0) and run the corresponding command.
+
+```sh
+sh install.sh --version 0.8.0 --yes
+```
+
+```powershell
+.\install.ps1 -Version 0.8.0 -Yes
+```
+
+CI unpacks the official archives under the runner's temporary directory and sets `HUXERUI_HOME` and `PATH` for the job. Update the version and all three SHA-256 values in [setup_huxerui.sh](../.github/scripts/setup_huxerui.sh) together using each release asset's matching `.sha256` file. [Actions cache](https://github.com/actions/cache) stores downloads by target and installer digest. Every restore is checked before extraction. The script also checks the installed CLI version.
+
+[Linux packaging](https://github.com/HuxerUI/HuxerUI/blob/v0.8.0/docs/guide/packaging.md#linux-package-formats) uses the pinned [patchelf 0.19.0](https://github.com/NixOS/patchelf/releases/tag/0.19.0) and [appimagetool 1.9.1](https://github.com/AppImage/appimagetool/releases/tag/1.9.1) binaries. The former must take precedence over older copies bundled with CMake. CPack also needs dpkg-dev for DEB and rpmbuild for RPM. Use a native target distribution for release testing.
+
+### Plugin builds and checks
+
+The [plugin script](../.github/scripts/package_plugin.sh) builds only the host SDK export, then uses [PluginKit](https://github.com/HuxerUI/Lib-PluginKit) to bundle each native target with its notices. The SDK export skips the browser engine. The app packages include it. [Lib-Git](https://github.com/HuxerUI/Lib-Git) and [md4c](https://github.com/mity/md4c) versions are pinned in the corresponding plugin CMake projects. Keep the workflow reference and `host-ref` at the same published FreeIDE commit when updating standalone plugins.
+
+Run [actionlint](https://github.com/rhysd/actionlint/blob/v1.7.12/docs/install.md), [ShellCheck](https://github.com/koalaman/shellcheck#installing) and the offline tests from the repository root.
+
+```sh
+actionlint
+shellcheck .github/scripts/*.sh
+python3 -m unittest discover -s tests -p 'test_*.py'
+```
+
 ## Linux development
 
 On Ubuntu 24.04 (ARM64 or x86-64), install the native tools and libraries, then extract the matching [HuxerUI 0.8.0 SDK](https://github.com/HuxerUI/HuxerUI/releases/tag/v0.8.0). Set `HUXERUI_HOME` to the directory containing `bin`, `include` and `lib`. The first configure needs network access for the pinned dependencies.

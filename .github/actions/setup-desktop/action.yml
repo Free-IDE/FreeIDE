@@ -1,0 +1,80 @@
+name: Set up FreeIDE desktop
+description: Install the SDK and only the tools used by this CMake job
+inputs:
+  target:
+    description: Desktop ABI in the build matrix
+    required: true
+  profile:
+    description: package, test, plugin or html
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: Check target and runner
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        PROFILE: ${{ inputs.profile }}
+      run: |
+        case "$TARGET:$RUNNER_OS:$RUNNER_ARCH" in
+          linux-x86_64:Linux:X64|windows-x86_64:Windows:X64|macos-arm64:macOS:ARM64) ;;
+          *) echo "::error::Unsupported target $TARGET on $RUNNER_OS/$RUNNER_ARCH"; exit 1 ;;
+        esac
+        case "$PROFILE" in
+          test|package|plugin|html) ;;
+          *) echo "::error::Unknown build profile $PROFILE"; exit 1 ;;
+        esac
+
+    - uses: ilammy/msvc-dev-cmd@v1
+      if: runner.os == 'Windows'
+      with:
+        arch: x64
+
+    - name: Select Xcode for the macOS SDK
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        export DEVELOPER_DIR=/Applications/Xcode_26.2.app/Contents/Developer
+        xcodebuild -version
+        printf 'DEVELOPER_DIR=%s\nMACOSX_DEPLOYMENT_TARGET=12.0\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
+
+    - name: Install Linux build dependencies
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        PROFILE: ${{ inputs.profile }}
+      run: bash "$GITHUB_ACTION_PATH/../../scripts/setup_linux.sh" "$PROFILE"
+
+    - name: Cache verified release archives
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/freeide-downloads
+        key: freeide-tools-${{ inputs.target }}-${{ runner.os == 'Linux' && inputs.profile == 'package' && 'package' || 'build' }}-${{ hashFiles('.github/scripts/setup_huxerui.sh', 'host/.github/scripts/setup_huxerui.sh') }}
+
+    - name: Verify and unpack desktop tools
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        PROFILE: ${{ inputs.profile }}
+      run: |
+        scripts="$GITHUB_ACTION_PATH/../../scripts"
+        bash "$scripts/build_step.sh" bash "$scripts/setup_huxerui.sh" "${TARGET%%-*}" "$PROFILE"
+
+    - name: Check the desktop build environment
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+        PROFILE: ${{ inputs.profile }}
+      run: |
+        cd "$GITHUB_ACTION_PATH/../../.." || exit 1
+        cmake --version
+        ninja --version
+        if [[ "$PROFILE" == package ]]; then
+          huxerui doctor "${TARGET%%-*}" --operation package
+        else
+          huxerui doctor "${TARGET%%-*}" --operation build
+        fi

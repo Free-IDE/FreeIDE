@@ -1,0 +1,94 @@
+name: Desktop plugin packages
+
+on:
+  workflow_call:
+    inputs:
+      plugin:
+        required: true
+        type: string
+      host-ref:
+        description: FreeIDE revision used by standalone plugin repositories
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+          - runner: windows-2022
+            platform: windows-x86_64
+          - runner: macos-15
+            platform: macos-arm64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        if: inputs.host-ref != ''
+        with:
+          path: plugin
+          persist-credentials: false
+
+      - name: Check out matching host and CI tools
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.host-ref && 'Free-IDE/FreeIDE' || github.repository }}
+          ref: ${{ inputs.host-ref || github.sha }}
+          path: host
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: ./host/.github/actions/setup-desktop
+        with:
+          target: ${{ matrix.platform }}
+          profile: ${{ inputs.plugin == 'freeide-html-preview' && 'html' || 'plugin' }}
+
+      - name: Identify the runner's vcpkg port versions
+        if: runner.os == 'Windows' && inputs.plugin == 'freeide-html-preview'
+        id: vcpkg
+        shell: pwsh
+        run: |
+          $version = (vcpkg version | Select-Object -First 1) -replace '[^0-9a-zA-Z.-]', '-'
+          $port = Get-FileHash "$env:VCPKG_INSTALLATION_ROOT/ports/libxml2/vcpkg.json"
+          "revision=$version-$($port.Hash)" >> $env:GITHUB_OUTPUT
+
+      - name: Cache libxml2 binaries for the MSVC runtime
+        if: runner.os == 'Windows' && inputs.plugin == 'freeide-html-preview'
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: libxml2-static-md-v1-${{ runner.arch }}-${{ steps.vcpkg.outputs.revision }}
+
+      - name: Install libxml2 for HTML preview
+        if: runner.os == 'Windows' && inputs.plugin == 'freeide-html-preview'
+        shell: pwsh
+        run: |
+          $cachePath = Join-Path $env:RUNNER_TEMP 'vcpkg-cache'
+          New-Item -ItemType Directory -Force -Path $cachePath | Out-Null
+          $env:VCPKG_BINARY_SOURCES = "clear;files,$cachePath,readwrite"
+          vcpkg install libxml2:x64-windows-static-md
+
+      - name: Build the matching SDK and bundle the native plugin
+        env:
+          PLUGIN: ${{ inputs.plugin }}
+          FREEIDE_TARGET: ${{ matrix.platform }}
+          SOURCE_DIR: ${{ inputs.host-ref && 'plugin' || 'host/plugins/html_preview' }}
+        run: bash host/.github/scripts/package_plugin.sh "$PLUGIN" "$SOURCE_DIR"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.plugin }}-${{ matrix.platform }}
+          path: ${{ runner.temp }}/freeide-plugins/
+          if-no-files-found: error
+          retention-days: 14
