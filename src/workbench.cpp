@@ -366,6 +366,7 @@ struct Workspace {
   std::shared_ptr<DropLayout> drop_layout = std::make_shared<DropLayout>();
   State<std::optional<DropFeedback>> drop_feedback{std::nullopt};
   bool detached = false;
+  std::vector<File> startup_paths;
   bool allow_close = false;
   bool palette_open = false;
   State<bool> restoring{false};
@@ -436,7 +437,7 @@ struct FolioState {
   std::optional<File> temporary_directory;
   std::vector<WorkspaceWindowRecord> restore_windows;
   std::optional<WorkspaceWindowRecord> installing;
-  std::shared_ptr<Workspace> installing_detached;
+  std::shared_ptr<Workspace> installing_workspace;
   State<std::optional<DocumentId>> dragging_tab{std::nullopt};
   std::optional<EditorTabDrag> tab_drag;
   std::optional<std::pair<std::weak_ptr<Workspace>, DropHit>> tab_destination;
@@ -717,7 +718,7 @@ public:
   bool DropPaths(Point point, std::vector<File> paths) const;
   void InspectDroppedPaths(std::vector<File> paths, DropHit hit) const;
   void OpenDroppedPaths(std::vector<File> paths, std::optional<DropHit> hit, bool replace = false) const;
-  void OpenDroppedInNewWindow(std::vector<File> paths, DropHit hit) const;
+  void OpenDroppedInNewWindow(std::vector<File> paths) const;
   void RestoreWorkspace() const;
   void RestoreWindows() const;
   void RelocateTab(Tab tab) const;
@@ -1198,12 +1199,12 @@ void WorkbenchActions::DetachTab(const EditorTabDrag& drag) const {
   auto destination = std::make_shared<Workspace>();
   destination->detached = true;
   destination->sidebar_visible = false;
-  folio->installing_detached = destination;
+  folio->installing_workspace = destination;
   try {
     destination->window = application.OpenWindow(App, FolioWindowOptions());
     MoveTab(drag, destination, {{DropArea::Kind::Editor}, {}});
   } catch (const std::exception& error) {
-    folio->installing_detached.reset();
+    folio->installing_workspace.reset();
     Status({}, error.what());
   }
 }
@@ -1623,7 +1624,7 @@ void WorkbenchActions::InspectDroppedPaths(std::vector<File> paths, DropHit hit)
     }
     self.ShowChoices("打开文件夹", "选择如何打开此工作区。替换当前工作区会关闭当前打开的文档，未保存的修改也会丢失。",
         {{"取消", [] {}},
-         {"在新窗口打开", [self, paths, hit] { self.OpenDroppedInNewWindow(paths, hit); }, ChoiceTone::Secondary},
+         {"在新窗口打开", [self, paths] { self.OpenDroppedInNewWindow(paths); }, ChoiceTone::Secondary},
          {"替换当前工作区", [self, paths = std::move(paths), hit]() mutable {
             self.OpenDroppedPaths(std::move(paths), hit, true);
           }, ChoiceTone::Destructive}});
@@ -1663,20 +1664,16 @@ void WorkbenchActions::OpenDroppedPaths(std::vector<File> paths, std::optional<D
   });
 }
 
-void WorkbenchActions::OpenDroppedInNewWindow(std::vector<File> paths, DropHit hit) const {
+void WorkbenchActions::OpenDroppedInNewWindow(std::vector<File> paths) const {
   if (!Available() || !application.SupportsMultipleWindows()) return;
   auto destination = std::make_shared<Workspace>();
-  destination->detached = true;
-  destination->sidebar_visible = false;
-  folio->installing_detached = destination;
+  // The destination owns the task scope, dialogs and sidebar for this workspace.
+  destination->startup_paths = std::move(paths);
+  folio->installing_workspace = destination;
   try {
-    destination->window = application.OpenWindow(App, FolioWindowOptions());
-    auto actions = *this;
-    actions.workspace = destination;
-    actions.window = *destination->window;
-    actions.OpenDroppedPaths(std::move(paths), hit);
+    application.OpenWindow(App, FolioWindowOptions());
   } catch (const std::exception& error) {
-    folio->installing_detached.reset();
+    folio->installing_workspace.reset();
     Status({}, error.what());
   }
 }
@@ -4834,7 +4831,7 @@ void InstallWorkbench(WindowContext& context) {
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
   context.Provide(std::make_shared<EditorPluginService>(EditorPluginService{folio->file_plugins, {}}));
 #endif
-  auto workspace = std::exchange(folio->installing_detached, {});
+  auto workspace = std::exchange(folio->installing_workspace, {});
   if (!workspace) workspace = std::make_shared<Workspace>();
   if (auto record = std::exchange(folio->installing, std::nullopt)) {
     workspace->id = record->id;
@@ -4966,6 +4963,9 @@ View Workbench(State<WorkbenchKeyHandler> dispatch) {
     actions.tasks.Post([actions] {
       actions.RestoreWindows();
       actions.RestoreWorkspace();
+      if (!actions.workspace->startup_paths.empty()) {
+        actions.OpenDroppedPaths(std::exchange(actions.workspace->startup_paths, {}), std::nullopt);
+      }
     });
   }, workspace);
   const auto window_state = window.LifecycleState();
