@@ -256,6 +256,13 @@ void LocalizedSettingsFlow(const std::shared_ptr<PlatformResources>& resources) 
   Check(ui.Find(UiSelector::Text("尚未自定义项目位置。")).Exists(), "Localized empty status overrides");
   filter("代码字体", "nav-editor-options");
   ui.Find(UiSelector::Key("nav-editor-options")).Tap();
+  ui.Find(UiSelector::Text("使用系统等宽字体")).Tap();
+  ui.Find(UiSelector::Key("text-size-2")).Tap();
+  const auto apply_font = ui.Find(UiSelector::Text("应用")).One();
+  Check(!apply_font.enabled, "No font change to apply after a size change");
+  ui.TapAt(Center(apply_font.bounds));
+  Check(store->Get().editor.use_system_code_font && store->Get().editor.code_font.empty(),
+        "Applying a size change preserves system monospace");
   const auto font = ui.Find(UiSelector::Key("editor-font-family"));
   font.Tap();
   font.ReplaceText("Cascadia Mono");

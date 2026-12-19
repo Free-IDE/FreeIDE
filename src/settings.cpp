@@ -423,12 +423,14 @@ View CodeSettings(const ThemeSpec& theme, const EditorSettings& editor, std::sha
     store->Set(std::move(next));
     font = TextEditingValue::FromText(std::move(name));
   };
-  const auto valid_font = [](const std::string& name) {
-    return name.size() <= 128 && std::ranges::none_of(name, [](unsigned char c) { return c < 32; });
+  const auto valid_font = [current = editor.code_font](const std::string& name) {
+    return name != current && name.find_first_not_of(" \t") != std::string::npos &&
+           name.size() <= 128 && std::ranges::none_of(name, [](unsigned char c) { return c < 32; });
   };
   return Column {
     SectionLabel(l10n::code_font, theme),
-    pref::TextInput("editor-font-family", l10n::code_font_family, l10n::code_font_bundled, font),
+    pref::TextInput("editor-font-family", l10n::code_font_family,
+                    editor.use_system_code_font ? l10n::code_font_reset : l10n::code_font_bundled, font),
     font->text != editor.code_font ? Text(l10n::code_font_pending, TextRole::Label)
         .With(Foreground(theme.colors.on_surface_variant), Semantics{.live_region = SemanticLiveRegion::Polite}) : View{},
     Flow {
