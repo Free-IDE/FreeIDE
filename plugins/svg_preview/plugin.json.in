@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "id": "omnifile.svg",
+  "version": "@PROJECT_VERSION@",
+  "target": "@package_target@",
+  "execution_modes": ["in_process"],
+  "cpp_abi": "@cpp_abi@",
+  "extensions": [
+    {"point": "freeide.editor-providers", "metadata": {
+      "id": "preview", "title": "SVG", "input": "text", "mode": "edit",
+      "placements": ["beside"], "suffixes": [".svg"]
+    }}
+  ]
+}

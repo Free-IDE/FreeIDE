@@ -925,12 +925,15 @@ void FileCommandFlow(const File& package, const File& tool, const char* resource
 }
 
 // Exercise the independently built plugin, not a renderer linked into the host.
-void MarkdownPreviewFlow(const File& package, const File& tool, const char* resources) {
+void PreviewFlow(const File& package, const File& tool, const char* resources, bool svg) {
   TemporaryProfile storage;
   const File data(storage.path.string());
-  const auto document = data.Child("Readme.MD");
-  const auto bundle = data.Child("markdown.hpk");
-  Check(document.WriteString("# Disk"), "Create Markdown document");
+  const auto document = data.Child(svg ? "Drawing.SVG" : "Readme.MD");
+  const auto bundle = data.Child("preview.hpk");
+  const std::string original = svg
+      ? "<svg viewBox='0 0 32 32'>\n<!--🌲--><rect width='32' height='32' fill='red'/><circle id='点' r='3'/></svg>"
+      : "# Disk";
+  Check(document.WriteString(original), "Create preview document");
   Bundle(tool, package, bundle);
 
   std::shared_ptr<folio::FilePlugins> plugins;
@@ -950,41 +953,68 @@ void MarkdownPreviewFlow(const File& package, const File& tool, const char* reso
       .resource_provider = std::make_shared<folio::test::PackageResources>(resources)});
   const auto source = ui.Find(UiSelector::Key("source-editor"));
   const auto editor = ui.FindSemantics(UiSemanticSelector::Identifier("article-editor"));
-  const auto preview = ui.Find(UiSelector::Key("markdown-content"));
-  Wait(ui, [&] { return plugins && plugins->ready.Get() && editor.Exists() && editor.One().value == "# Disk"; },
+  const auto preview = ui.Find(UiSelector::Key(svg ? "svg-image" : "markdown-content"));
+  Wait(ui, [&] { return plugins && plugins->ready.Get() && editor.Exists() && editor.One().value == original; },
        "Open the original file with no plugin installed");
   const auto full_width = source.One().visible_bounds.width;
-  const auto replace = [&](const std::string& markdown) {
+  const auto replace = [&](const std::string& text) {
     source.Tap();
     ui.PressKey(Key::A, {.control = true});
-    Check(SendText(ui, TextInputCommandKind::CommitText, markdown) == TextInputResultCode::Ok,
-          "Commit the Markdown edit");
-    Wait(ui, [&] { return editor.One().value == markdown; }, "Apply the edit in CodeEditor");
+    Check(SendText(ui, TextInputCommandKind::CommitText, text) == TextInputResultCode::Ok,
+          "Commit the source edit");
+    Wait(ui, [&] { return editor.One().value == text; }, "Apply the edit in CodeEditor");
   };
-  replace("# Unsaved");
+  if (!svg) replace("# Unsaved");
   bool done = false;
   std::string error;
   tasks.Launch([&]() -> Task<void> {
     try {
       const auto manager = std::shared_ptr<hpk::PluginManager>(plugins, &plugins->manager);
       const auto inspected = co_await folio::InspectFilePlugin(manager, bundle);
-      Check(inspected.approval.has_value(), "Inspect the standalone Markdown package");
+      Check(inspected.approval.has_value(), "Inspect the standalone preview package");
       co_await plugins->Install(bundle, *inspected.approval, std::nullopt);
     } catch (const std::exception& e) { error = e.what(); }
     done = true;
   });
-  Wait(ui, [&] { return done; }, "Install the standalone Markdown provider");
-  Check(error.empty(), "Install Markdown provider: " + error);
+  Wait(ui, [&] { return done; }, "Install the standalone preview provider");
+  Check(error.empty(), "Install preview provider: " + error);
   Check(!preview.Exists() && source.One().visible_bounds.width == full_width,
         "Installation alone must not occupy space or replace the active editor");
   const auto show = [&] {
     ui.PressKey(Key::P, {.shift = true, .control = true});
     const auto search = ui.Find(UiSelector::Key("palette-query"));
     Wait(ui, [&] { return search.Exists(); }, "Open the command palette");
-    search.ReplaceText("Markdown Preview");
-    ui.Find(UiSelector::Key("palette-freeide.markdown-preview:preview:preview")).Tap();
-    Wait(ui, [&] { return preview.Exists(); }, "Render the real Markdown module");
+    search.ReplaceText(svg ? "SVG" : "Markdown Preview");
+    ui.Find(UiSelector::Key(svg ? "palette-omnifile.svg:preview:preview" : "palette-freeide.markdown-preview:preview:preview")).Tap();
+    Wait(ui, [&] { return preview.Exists(); }, "Render the real preview module");
   };
+  if (svg) {
+    show();
+    const auto tap = [&](const char* key) { ui.Find(UiSelector::Key(key)).Tap(); };
+    Check(!ui.Find(UiSelector::Key("svg-value")).Exists(), "Start in preview mode");
+    tap("svg-mode");
+    tap("svg-color-#3184EC");
+    auto updated = original;
+    updated.replace(original.find("red"), 3, "#3184EC");
+    Wait(ui, [&] { return editor.One().value == updated; }, "Recolor the rectangle through CodeEditor");
+    Check(document.ReadString().Value() == original, "Wait for Save before writing to disk");
+    Wait(ui, [&] { return ui.Find(UiSelector::Text("#3184EC")).Exists(); }, "Refresh the node list");
+    tap("svg-node-1");
+    tap("svg-stroke");
+    tap("svg-value");
+    ui.Find(UiSelector::Key("svg-value")).ReplaceText("#ABC");
+    tap("svg-apply");
+    auto outlined = updated;
+    outlined.insert(outlined.find("<circle") + 7, " stroke=\"#ABC\"");
+    Wait(ui, [&] { return editor.One().value == outlined; }, "Insert stroke on the selected node");
+    tap("svg-mode");
+    source.Tap();
+    ui.PressKey(Key::Z, {.control = true});
+    Wait(ui, [&] { return editor.One().value == updated; }, "Undo just the stroke");
+    ui.PressKey(Key::S, {.control = true});
+    Wait(ui, [&] { return document.ReadString().Value() == updated; }, "Save just the fill");
+    return;
+  }
   const auto contains = [&](const char* text) { return preview.Find(UiSelector::Text(text)).Exists(); };
   show();
   const auto left = source.One().visible_bounds;
@@ -1022,8 +1052,8 @@ void MarkdownPreviewFlow(const File& package, const File& tool, const char* reso
 
 int main(int argc, char** argv) {
   try {
-    if (argc == 5 && std::string_view(argv[1]) == "--markdown") {
-      MarkdownPreviewFlow(File(argv[3]), File(argv[4]), argv[2]);
+    if (argc == 5 && (std::string_view(argv[1]) == "--markdown" || std::string_view(argv[1]) == "--svg")) {
+      PreviewFlow(File(argv[3]), File(argv[4]), argv[2], std::string_view(argv[1]) == "--svg");
       return 0;
     }
     Check(argc == 4, "Pass resources, the built native fixture package directory, and upstream hpk");

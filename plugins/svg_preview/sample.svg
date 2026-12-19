@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 280">
+  <rect id="sky" width="400" height="280" rx="32" fill="#E6F0EE"/>
+  <circle id="sun" cx="280" cy="92" r="46" fill="#F7B267"/>
+  <path id="hills" d="M0 202 L105 74 L228 202 L322 132 L400 202 V246 Q400 280 366 280 H34 Q0 280 0 246Z" fill="#4E8879"/>
+  <path id="water" d="M0 205 Q87 176 210 211 T400 204 V246 Q400 280 366 280 H34 Q0 280 0 246Z" style="fill:#214B54;stroke:none"/>
+  <path id="birds" d="M170 62 q10 -14 20 0 q10 -14 20 0 M134 95 q8 -12 16 0 q8 -12 16 0" stroke="#214B54" stroke-width="5" stroke-linecap="round" fill="none"/>
+</svg>
