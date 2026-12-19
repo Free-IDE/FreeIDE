@@ -89,6 +89,7 @@ struct EditorProviderInfo {
   std::string id;
   std::string title;
   std::vector<std::string> suffixes;
+  bool editable = false;
 };
 
 using SettingsPageHandle = huxerui::pluginkit::ExtensionHandle<freeide::plugins::SettingsPage>;

@@ -3,6 +3,7 @@
 #include "freeide_contract_identity.h"
 #include <huxerui/view.h>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -50,7 +51,17 @@ struct PreviewHighlighting {
     bool operator==(const PreviewHighlighting&) const = default;
 };
 
-// v1 is a read-only companion to a text editor. Content is created once per
+// Optional for providers declaring mode "edit". On the UI thread, replace a
+// UTF-8 byte range (revision, offset, length, replacement) in the attached
+// document. A stale revision, detached editor or active composition returns false.
+struct PreviewEdits {
+    using Replace = std::function<bool(std::uint64_t, std::size_t, std::size_t, std::string)>;
+    std::shared_ptr<const Replace> replace;
+    static PreviewEdits Default() { return {}; }
+    bool operator==(const PreviewEdits&) const = default;
+};
+
+// v1 is a companion to a text editor. Content is created once per
 // mount; use the environment rather than reading the file again from disk.
 class EditorProvider {
 public:

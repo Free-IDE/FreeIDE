@@ -217,16 +217,17 @@ EditorProviderInfo ReadProvider(const hpk::ExtensionInfo& extension) {
   if (!freeide::plugins::detail::IsIdentity(id) || !IsMetadataText(title, 128)) {
     throw std::invalid_argument("An editor provider needs a valid id and a single-line title of 1 to 128 UTF-8 bytes.");
   }
-  if (metadata.value("input", "") != "text" || metadata.value("mode", "") != "read-only" ||
+  const auto mode = metadata.value("mode", "");
+  if (metadata.value("input", "") != "text" || (mode != "read-only" && mode != "edit") ||
       metadata.at("placements") != nlohmann::json::array({"beside"})) {
-    throw std::invalid_argument("Editor provider v1 supports only read-only text beside the source editor.");
+    throw std::invalid_argument("Expected a read-only or edit provider beside the text editor.");
   }
   auto suffixes = ReadSuffixes(metadata);
   std::ranges::sort(suffixes);
   if (std::ranges::adjacent_find(suffixes) != suffixes.end() || std::ranges::any_of(suffixes, [](const auto& suffix) {
         return suffix.ends_with('.') || suffix.find("..") != suffix.npos;
       })) throw std::invalid_argument("Editor provider suffixes must be distinct and contain no empty components.");
-  return {extension.PluginId() + ':' + id, title, std::move(suffixes)};
+  return {extension.PluginId() + ':' + id, title, std::move(suffixes), mode == "edit"};
 }
 
 PluginSettingsPageInfo ReadSettingsPage(const hpk::ExtensionInfo& extension) {

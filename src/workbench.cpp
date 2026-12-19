@@ -89,7 +89,7 @@ std::string_view SourceLanguageFor(std::string_view name) {
       {"cs", "csharp"}, {"css", "css"}, {"go", "go"}, {"html", "html"}, {"java", "java"},
       {"js", "javascript"}, {"ts", "typescript"}, {"kt", "kotlin"}, {"py", "python"}, {"rs", "rust"},
       {"sh", "shell"}, {"sql", "sql"}, {"swift", "swift"}, {"yaml", "yaml"}, {"yml", "yaml"}, {"lua", "lua"},
-      {"json", "json"}, {"md", "markdown"}, {"markdown", "markdown"},
+      {"json", "json"}, {"svg", "xml"}, {"md", "markdown"}, {"markdown", "markdown"},
   };
   const auto dot = name.rfind('.');
   if (dot == name.npos) return {};
@@ -3026,6 +3026,24 @@ void WorkbenchActions::FinishClose() const {
 void WorkbenchActions::CancelClose() const { workspace->closing = nullptr; }
 
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
+// CodeEditor uses logical lines and UTF-16 columns. XML parsers return byte offsets.
+std::optional<ce::TextPosition> PreviewPosition(std::string_view text, std::size_t offset) {
+  if (offset > text.size() || (offset < text.size() && (text[offset] & 0xc0) == 0x80) ||
+      (offset && offset < text.size() && text[offset - 1] == '\r' && text[offset] == '\n')) return {};
+  ce::TextPosition p{};
+  for (std::size_t i = 0; i < offset; ++i) {
+    const unsigned char c = text[i];
+    if (c == '\n' || c == '\r') {
+      if (c == '\r' && i + 1 < offset && text[i + 1] == '\n') ++i;
+      ++p.line;
+      p.column = 0;
+    } else if ((c & 0xc0) != 0x80) {
+      p.column += c >= 0xf0 ? 2 : 1;
+    }
+  }
+  return p;
+}
+
 // Member order keeps plugin code loaded until its last view has been destroyed.
 struct PreviewMount {
   std::shared_ptr<EditorProviderHandle> handle;
@@ -3033,7 +3051,7 @@ struct PreviewMount {
 };
 
 [[huxerui::composable]]
-View CompanionPreview(std::shared_ptr<FilePlugins> plugins, Tab tab, EditorProviderInfo provider,
+View CompanionPreview(std::shared_ptr<FilePlugins> plugins, Tab tab, ce::EditorController editor, EditorProviderInfo provider,
                       std::uint64_t revision) {
   const auto& theme = UseTheme();
   const auto mounted = UseState(std::shared_ptr<PreviewMount>{});
@@ -3074,6 +3092,26 @@ View CompanionPreview(std::shared_ptr<FilePlugins> plugins, Tab tab, EditorProvi
     }};
     body = ProvideEnvironment(highlighting, ProvideEnvironment(std::move(location),
         ProvideEnvironment(std::move(preview), Scope([instance] { return instance->content; }).With(Grow()))));
+    if (provider.editable) {
+      using Edits = freeide::plugins::PreviewEdits;
+      auto replace = [editor, owner = std::weak_ptr(tab), mount = std::weak_ptr(instance), id = provider.id](
+          std::uint64_t expected, std::size_t offset, std::size_t length, std::string replacement) {
+        const auto tab = owner.lock();
+        if (!tab || mount.expired() || tab->preview_provider.Get() != id || tab->IsReadOnly() || tab->Busy() ||
+            tab->content.Snapshot()->revision != expected || editor.IsComposing()) return false;
+        const auto doc = editor.GetDocument();
+        const auto handle = editor.GetSettings();
+        const auto settings = handle ? handle->Get() : std::nullopt;
+        if (!doc || !settings || settings->read_only ||
+            !SameText(doc->CreateSnapshot(), tab->content.Snapshot()->document)) return false;
+        const auto text = doc->GetText();
+        if (offset > text.size() || length > text.size() - offset) return false;
+        const auto start = PreviewPosition(text, offset);
+        const auto end = PreviewPosition(text, offset + length);
+        return start && end && editor.ReplaceText({*start, *end}, std::move(replacement));
+      };
+      body = ProvideEnvironment(Edits{std::make_shared<const Edits::Replace>(std::move(replace))}, std::move(body));
+    }
     body = ProvideEnvironment(plugins->Translations(provider.id, UseEnvironment<Locale>()), std::move(body));
   } else if (!error->empty()) {
     body = Text(l10n::preview_failed).With(Padding(12.0F), Foreground(theme.colors.error));
@@ -3091,7 +3129,7 @@ View CompanionPreview(std::shared_ptr<FilePlugins> plugins, Tab tab, EditorProvi
 }
 
 [[huxerui::composable]]
-View PreviewSlot(std::shared_ptr<FilePlugins> plugins, Tab tab) {
+View PreviewSlot(std::shared_ptr<FilePlugins> plugins, Tab tab, ce::EditorController editor) {
   const auto id = tab->preview_provider.Get();
   if (!plugins || id.empty() || tab->IsReadOnly()) return {};
   const auto matches = plugins->ProvidersFor(tab->Name());
@@ -3107,7 +3145,7 @@ View PreviewSlot(std::shared_ptr<FilePlugins> plugins, Tab tab) {
   }
   auto provider = *it;
   provider.title = plugins->Label(id, "preview", UseEnvironment<Locale>(), provider.title);
-  return CompanionPreview(plugins, tab, provider, plugins->revision.Get());
+  return CompanionPreview(plugins, tab, editor, provider, plugins->revision.Get());
 }
 #endif
 
@@ -3154,7 +3192,7 @@ View CodeDocumentPage(WorkbenchActions actions, Tab tab, bool active) {
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
   // Keep the source in the same slot across preview open, refresh and disable.
   // A different parent would recreate the controller and lose its undo history.
-  return Row{std::move(source), PreviewSlot(actions.folio->file_plugins, tab)}
+  return Row{std::move(source), PreviewSlot(actions.folio->file_plugins, tab, editor)}
       .With(Grow(), CrossAlign(CrossAxisAlignment::Stretch));
 #else
   return source;
