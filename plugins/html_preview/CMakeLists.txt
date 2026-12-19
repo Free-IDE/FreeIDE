@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(FreeIDEHtmlPreview VERSION 0.1.0 LANGUAGES CXX)
+project(FreeIDEHtmlPreview VERSION 0.1.1 LANGUAGES CXX)
 
 set(HUXERUI_HOME "$ENV{HUXERUI_HOME}" CACHE PATH "Matching HuxerUI SDK")
 set(FREEIDE_PLUGIN_SDK "$ENV{FREEIDE_PLUGIN_SDK}" CACHE PATH "FreeIDE desktop SDK export")

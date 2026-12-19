@@ -39,7 +39,8 @@ View Document(EditorPreview snapshot) {
   const auto tasks = UseTaskScope();
   const auto page = UseState(std::shared_ptr<const Page>{});
   const auto refresh = UseState(0);
-  const bool browser = service.render != nullptr;
+  const auto basic = UseState(false);
+  const bool browser = service.render != nullptr && !basic.Get();
   const bool zh = UseEnvironment<Locale>().LanguageTag().starts_with("zh");
   const auto& colors = UseTheme().colors;
   Lifecycle([page, tasks, location, browser, text = snapshot.text] {
@@ -58,7 +59,8 @@ View Document(EditorPreview snapshot) {
                                        : (zh ? "空白页面" : "Empty page");
     content = Text(message).With(Padding(16.0F), Foreground(colors.on_surface_variant));
   } else if (browser) {
-    content = service.render(std::shared_ptr<const std::string>(data, &data->html));
+    // A failed native controller cannot be recovered by reloading the same page.
+    content = service.render(std::shared_ptr<const std::string>(data, &data->html)).Key(refresh.Get());
   } else {
     content = Simple(*data);
   }
@@ -68,7 +70,15 @@ View Document(EditorPreview snapshot) {
           .LineLimit(1).Overflow(TextOverflow::Ellipsis).With(Grow()),
       Text(browser ? "WebView" : (zh ? "简化预览" : "Basic preview"), TextRole::Label)
           .With(Foreground(colors.on_surface_variant)),
-      Button(zh ? "刷新" : "Refresh").OnClick([refresh] { ++refresh; }).Key("html-refresh"),
+      service.render ? View(Button(browser ? (zh ? "简化预览" : "Basic preview") : "WebView")
+          .OnClick([basic, page] {
+            page = std::shared_ptr<const Page>{};
+            basic = !basic.Get();
+          }).Key("html-toggle-mode")) : View{},
+      Button(zh ? "刷新" : "Refresh").OnClick([refresh, page] {
+        page = std::shared_ptr<const Page>{};
+        ++refresh;
+      }).Key("html-refresh"),
     }.With(Spacing(8.0F), Padding(EdgeInsets::Symmetric(8.0F, 2.0F)), CrossAlign(CrossAxisAlignment::Center)),
     Divider(), std::move(content),
   }.With(Grow(), CrossAlign(CrossAxisAlignment::Stretch), ClipChildren());
