@@ -164,11 +164,21 @@ void TapSemantic(UiTest& ui, UiSemanticSelector selector) {
   ui.TapAt({bounds.x + bounds.width / 2, bounds.y + bounds.height / 2});
 }
 
-void NewTerminal(UiTest& ui, std::size_t count) {
-  TapSemantic(ui, UiSemanticSelector::Identifier("terminal-new"));
+void WaitForTerminal(UiTest& ui, std::size_t count) {
   Wait(ui, [&] {
     return Tabs(ui) == count && ui.FindSemantics(UiSemanticSelector::Label("Terminal")).Exists();
-  }, "New Terminal creates a real ready terminal");
+  }, "A real terminal session is ready");
+  const auto title = "Terminal " + std::to_string(count);
+  const auto tab = ui.FindSemantics(UiSemanticSelector::AllOf(UiSemanticSelector::Role(SemanticRole::Tab),
+      UiSemanticSelector::Label(title))).One().bounds;
+  const auto add = ui.FindSemantics(UiSemanticSelector::Identifier("terminal-new")).One().bounds;
+  Check(add.x >= tab.x + tab.width && add.x - tab.x - tab.width < 10.0F,
+        "New Terminal follows the last tab");
+}
+
+void NewTerminal(UiTest& ui, std::size_t count) {
+  TapSemantic(ui, UiSemanticSelector::Identifier("terminal-new"));
+  WaitForTerminal(ui, count);
 }
 
 void Select(UiTest& ui, const char* title) {
@@ -232,13 +242,9 @@ void BuiltinFlow(const std::shared_ptr<PlatformResources>& resources) {
       }}});
   UiTest ui(app, {.viewport = {1100, 650}, .resource_provider = resources});
   try {
-    Check(!state->terminal_focused, "An idle tool does not claim terminal keyboard focus");
-    Check(Tabs(ui) == 0 && !ui.FindSemantics(UiSemanticSelector::Label("Terminal")).Exists() &&
-        ui.FindSemantics(UiSemanticSelector::Identifier("terminal-empty-state")).Exists(),
-        "The builtin starts idle without creating a terminal session");
+    WaitForTerminal(ui, 1);
     ui.Pump(100ms);
-    Check(Tabs(ui) == 0, "Pumping an idle tool does not launch a shell");
-    NewTerminal(ui, 1);
+    Check(Tabs(ui) == 1, "Recomposition does not launch another shell");
     Check(!ui.FindSemantics(UiSemanticSelector::Identifier("terminal-empty-state")).Exists() &&
           !ui.FindSemantics(UiSemanticSelector::Label("Ready")).Exists(),
           "The running shell replaces the launcher without reserving a ready row");
@@ -353,9 +359,7 @@ void BuiltinFlow(const std::shared_ptr<PlatformResources>& resources) {
     ui.Find(UiSelector::Key("toggle-tool")).Tap();
     ui.Find(UiSelector::Key("replace-tool")).Tap();
     ui.Find(UiSelector::Key("toggle-tool")).Tap();
-    Check(Tabs(ui) == 0 && ui.FindSemantics(UiSemanticSelector::Identifier("terminal-empty-state")).Exists(),
-        "A new factory instance has a fresh model after the previous owner shuts down");
-    NewTerminal(ui, 1);
+    WaitForTerminal(ui, 1);
     Check(ui.FindSemantics(UiSemanticSelector::AllOf(UiSemanticSelector::Role(SemanticRole::Tab),
         UiSemanticSelector::Label("Terminal 1"))).Exists(), "Fresh models restart their own tab IDs");
     Command(ui, "printf '\\nFRESH:%s\\n' \"${BUILTIN_VALUE-unset}\"");

@@ -38,7 +38,7 @@ Search matches literal, case-sensitive text. Leave **Replace with** empty to del
 
 ## Built-in terminal
 
-Open **Terminal** near the bottom of the left sidebar, then choose **New Terminal**. With a local project selected, the shell starts in its directory. Windows uses ConPTY with `cmd.exe`. Linux and macOS use the local shell.
+Open **Terminal** near the bottom of the left sidebar to start the first shell. Select **+** after the last tab to open another. With a local project selected, the shell starts in its directory. Windows uses ConPTY with `cmd.exe`. Linux and macOS use the local shell.
 
 - Hide the panel to keep a session running. Closing its tab or window ends the session.
 - Drag the panel edge to resize it. FreeIDE remembers the selected bottom panel and height.

@@ -191,7 +191,7 @@ void NewTerminal(std::shared_ptr<TerminalToolModel> model, const TaskScope& task
         }
         const auto current = model->tabs.Get();
         const auto tab = std::ranges::find(current.entries, id, &TerminalTab::id);
-        if (tab->closing && !model->stopping) {
+        if (tab != current.entries.end() && tab->closing && !model->stopping) {
             if (tab->session) (void)co_await tab->session->CloseAsync();
             EraseTab(model, id);
         }
@@ -268,6 +268,11 @@ View TerminalContent(std::shared_ptr<TerminalToolModel> model) {
         return [focus] { if (focus.changed) focus.changed(false); };
     });
     const auto tasks = UseApplicationTaskScope();
+    auto create = [model, tasks, project, preferences] { NewTerminal(model, tasks, project, preferences); };
+    Lifecycle([model, create] {
+        if (DesktopShell() && model->tabs.Get().entries.empty()) create();
+        return [] {};
+    }, model);
     const auto& theme = UseTheme();
     const auto& colors = theme.colors;
     const float tab_height = DesktopShell() ? 24.0F : 44.0F;
@@ -301,7 +306,6 @@ View TerminalContent(std::shared_ptr<TerminalToolModel> model) {
                 Background(selected ? colors.surface_container : Color::Transparent())).Key(tab.id));
     }
     const auto new_label = DesktopShell() ? labels.create : "New Application commands";
-    auto create = [model, tasks, project, preferences] { NewTerminal(model, tasks, project, preferences); };
     if (!active) {
         auto action = ButtonStyle::Default();
         action.background = colors.surface_container;
@@ -327,13 +331,12 @@ View TerminalContent(std::shared_ptr<TerminalToolModel> model) {
             status.empty() ? View{} : View(Text(status).LineLimit(1).With(FontSize(11.0F), Padding(4.0F))),
         }.With(Grow(), CrossAlign(CrossAxisAlignment::Stretch)).Key(active->id);
     } else body = Text(active->error.empty() ? "Starting terminal…" : active->error).With(Padding(12.0F), Grow());
+    tab_views.Add(ProvideEnvironment(close_style, Button("+").OnClick(create)
+        .With(Frame{.width = tab_height, .height = tab_height}, Enabled(!tabs.shutting_down),
+              Tooltip(new_label), Semantics{.label = new_label, .identifier = "terminal-new"})).Key("terminal-add"));
     return Column{
-        Row{
-            ProvideEnvironment(close_style, Button("+").OnClick(create)
-                .With(Frame{.width = tab_height, .height = tab_height}, Enabled(!tabs.shutting_down),
-                      Tooltip(new_label), Semantics{.label = new_label, .identifier = "terminal-new"})),
-            ScrollView(Row{std::move(tab_views)}.With(Spacing(2.0F))).ScrollAxis(Axis::Horizontal).With(Grow()),
-        }.With(Spacing(4.0F), Padding(EdgeInsets::Symmetric(6.0F, 2.0F)), CrossAlign(CrossAxisAlignment::Center)),
+        ScrollView(Row{std::move(tab_views)}.With(Spacing(2.0F), CrossAlign(CrossAxisAlignment::Center)))
+            .ScrollAxis(Axis::Horizontal).With(Padding(EdgeInsets::Symmetric(6.0F, 2.0F))),
         DesktopShell() ? View{} : View(Text("Application commands only; a local shell is unsupported on this platform.")
             .With(FontSize(11.0F), Padding(4.0F))),
         std::move(body),
