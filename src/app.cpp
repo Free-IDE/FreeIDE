@@ -573,8 +573,7 @@ View SourceEditorPane(ce::EditorController editor, SourceEditorOptions options) 
 } // namespace folio
 
 View App() {
-  const auto& settings = UseService<folio::SettingsStore>()->Get();
-  const auto brightness = settings.theme == folio::system_theme ? UseSystemThemeBrightness() : ThemeBrightness::Light;
+  const auto settings = UseService<folio::SettingsStore>();
   const auto dispatch = UseState(folio::WorkbenchKeyHandler{});
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
   const auto editor_service = UseService<folio::EditorPluginService>();
@@ -585,7 +584,7 @@ View App() {
 #endif
   // The application root receives keys even when no child control owns focus.
   return Stack {
-    Theme(folio::FolioTheme(folio::ResolveTheme(settings.theme, brightness), settings.ui_font_percent), std::move(workbench)),
+    Theme(folio::FolioTheme(settings->CurrentTheme(UseSystemThemeBrightness()), settings->Get().ui_font_percent), std::move(workbench)),
   }.On<ViewEvents::KeyIntercept>([=](const KeyEvent& event) {
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
     if (event.key == Key::R && event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta &&

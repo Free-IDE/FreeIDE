@@ -98,7 +98,7 @@ class PackagePluginSdkTest(unittest.TestCase):
                         metadata["android"] = {"abi": "arm64-v8a", "ndk_version": "29.0.14206865",
                                                "platform": "android-23", "stl": "c++_shared"}
                     self.assertEqual(files, expected)
-                    self.assertTrue({"freeide_editor.h", "freeide_settings_page.h", "freeide_status_bar.h",
+                    self.assertTrue({"freeide_theme.h", "freeide_i18n.h", "freeide_editor.h", "freeide_settings_page.h", "freeide_status_bar.h",
                                      "freeide_tool_window.h", "freeide_tool_focus.h", "freeide_terminal_preferences.h",
                                      "PluginKitHostTool.cmake", "hpk.sources", "THIRD_PARTY_NOTICES-hpk.txt",
                                      "huxerui/pluginkit/detail/remote_view.h"} <= files)

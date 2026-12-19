@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "file_plugins.h"
 #include "../plugin-sdk/freeide_settings_ui.h"
 
 #include <algorithm>
@@ -182,7 +183,15 @@ FolioSettings LoadSettings(const std::optional<File>& directory) {
     }
     const auto key = line.substr(0, separator);
     const auto value = line.substr(separator + 1);
-    if (key == "theme" && (value == system_theme || std::ranges::find(themes, value, &ThemePreset::id) != themes.end())) {
+    if (key == "theme") {
+      // The plugin catalog loads asynchronously, after preferences are read.
+      const auto colon = value.find(':');
+      const auto valid_part = [](std::string_view part) {
+        return !part.empty() && part.size() <= 128 &&
+            part.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789._-") == part.npos;
+      };
+      const bool plugin_theme = colon != value.npos && valid_part(value.substr(0, colon)) && valid_part(value.substr(colon + 1));
+      if (!plugin_theme && value != system_theme && std::ranges::find(themes, value, &ThemePreset::id) == themes.end()) continue;
       settings.theme = value;
     } else if (key == "ui_font_percent") {
       int percent = 0;
@@ -339,13 +348,13 @@ View SectionLabel(StringVariant title, const ThemeSpec& theme) {
   return pref::Heading(std::move(title), theme);
 }
 
-View ThemeGroup(ThemeBrightness brightness, bool compact, const ThemeSpec& theme,
+View ThemeGroup(std::span<const ThemePreset> presets, ThemeBrightness brightness, bool compact, const ThemeSpec& theme,
                 std::string_view active, const std::function<void(std::string_view)>& select) {
   Views rows;
   Views cards;
   const std::size_t columns = compact ? 2 : 4;
   std::size_t count = 0;
-  for (const auto& preset : ThemePresets()) {
+  for (const auto& preset : presets) {
     if (preset.brightness != brightness) {
       continue;
     }
@@ -390,9 +399,21 @@ View OptionRow(const ThemeSpec& theme, const std::array<int, 3>& values, const s
   return Row {std::move(options)}.With(Spacing(7.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
 
+[[huxerui::composable]]
 View AppearancePage(const ThemeSpec& theme, bool compact, const std::string& active, const ThemePreset& system_preset,
                     const std::shared_ptr<SettingsStore>& store) {
-  const bool follows_system = active == system_theme;
+  const auto builtins = ThemePresets();
+  std::vector<ThemePreset> presets(builtins.begin(), builtins.end());
+#ifdef FREEIDE_HAS_PLUGINKIT
+  if (const auto plugins = store->plugins.lock()) {
+    const auto& locale = UseEnvironment<Locale>();
+    for (auto preset : plugins->Themes()) {
+      preset.name = plugins->Label(preset.id, "theme", locale, preset.name);
+      presets.push_back(std::move(preset));
+    }
+  }
+#endif
+  const bool follows_system = std::ranges::find(presets, active, &ThemePreset::id) == presets.end();
   const auto select_theme = [store](std::string_view id) {
     auto next = store->Get();
     next.theme = id;
@@ -406,8 +427,8 @@ View AppearancePage(const ThemeSpec& theme, bool compact, const std::string& act
     }.With(Frame{.min_height = IsMobilePlatform() ? 44.0F : 34.0F}, Padding(EdgeInsets::Symmetric(11.0F, 5.0F)), Spacing(8.0F),
            CrossAlign(CrossAxisAlignment::Center)),
         theme, l10n::follow_system, "theme-system", follows_system, [select_theme] { select_theme(system_theme); }),
-    ThemeGroup(ThemeBrightness::Light, compact, theme, active, select_theme),
-    ThemeGroup(ThemeBrightness::Dark, compact, theme, active, select_theme),
+    ThemeGroup(presets, ThemeBrightness::Light, compact, theme, active, select_theme),
+    ThemeGroup(presets, ThemeBrightness::Dark, compact, theme, active, select_theme),
   }.With(Spacing(12.0F), CrossAlign(CrossAxisAlignment::Stretch));
 }
 
@@ -634,6 +655,20 @@ void SettingsStore::Set(FolioSettings value) {
     save_failed_ = !SaveSettings(*directory_, value_.Get());
   }
 #endif
+}
+
+const ThemePreset& SettingsStore::CurrentTheme(ThemeBrightness brightness) const {
+  const auto& id = Get().theme;
+#ifdef FREEIDE_HAS_PLUGINKIT
+  if (id.find(':') != id.npos) {
+    if (const auto source = plugins.lock()) {
+      const auto presets = source->Themes();
+      const auto it = std::ranges::find(presets, id, &ThemePreset::id);
+      if (it != presets.end()) return *it;
+    }
+  }
+#endif
+  return ResolveTheme(id, brightness);
 }
 
 [[huxerui::composable]]

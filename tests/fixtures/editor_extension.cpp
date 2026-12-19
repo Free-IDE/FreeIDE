@@ -1,4 +1,6 @@
 #include <freeide_command.h>
+#include <freeide_theme.h>
+#include <freeide_i18n.h>
 #include <freeide_editor.h>
 #include <freeide_editor_provider.h>
 #include <freeide_project.h>
@@ -123,7 +125,8 @@ public:
           ui::ApplyText("Apply preference", value,
               [](const std::string& text) { return !text.empty() && text.size() <= 32; },
               [applied](std::string text) { applied = std::move(text); }).Key("fixture-apply")));
-      return ui::Section("Native fixture settings", UseTheme(), std::move(controls));
+      const auto& strings = UseEnvironment<fp::I18n>();
+      return ui::Section(strings.Translate("heading", "Missing translation"), UseTheme(), std::move(controls));
     });
   }
 private:
@@ -186,4 +189,4 @@ constexpr auto SettingsFactory = hpk::BindExtension<fp::SettingsPage, Preference
 
 // Each declaration needs its own factory entry, even with a shared implementation.
 HPK_EXPORT_PLUGIN(Activate, Deactivate, EditorFactory, SettingsFactory, BottomFactory, PreviewFactory,
-                  CommandFactory, CommandFactory)
+                  CommandFactory, CommandFactory, fp::ColorThemeFactory, fp::TranslationBundleFactory)

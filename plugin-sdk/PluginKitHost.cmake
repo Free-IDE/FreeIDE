@@ -144,6 +144,8 @@ add_custom_target(OmniFile-plugin-sdk
         "${CMAKE_CURRENT_LIST_DIR}/../docs/settings-ui.md"
         "${CMAKE_CURRENT_LIST_DIR}/freeide_file_handler.h"
         "${CMAKE_CURRENT_LIST_DIR}/freeide_icon_theme.h"
+        "${CMAKE_CURRENT_LIST_DIR}/freeide_theme.h"
+        "${CMAKE_CURRENT_LIST_DIR}/freeide_i18n.h"
         "${CMAKE_CURRENT_LIST_DIR}/freeide_side_panel.h"
         "${CMAKE_CURRENT_LIST_DIR}/freeide_tool_window.h"
         "${CMAKE_CURRENT_LIST_DIR}/freeide_tool_focus.h"

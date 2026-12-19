@@ -282,7 +282,8 @@ huxerui::View PluginSettingsContent(std::shared_ptr<FilePlugins> plugins, std::s
     } catch (const std::exception& failure) { error = failure.what(); }
   }, available, revision, id);
   const auto instance = mounted.Get();
-  return instance ? View(Scope([instance] { return instance->content; }))
+  return instance ? ProvideEnvironment(plugins->Translations(id, UseEnvironment<Locale>()),
+                      View(Scope([instance] { return instance->content; })))
                   : View(Text(error->empty() ? "Plugin settings are unavailable during package changes." : error.Get()));
 }
 

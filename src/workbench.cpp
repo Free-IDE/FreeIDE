@@ -905,7 +905,8 @@ void AppendPluginCommands(std::vector<PaletteAction>& commands, const WorkbenchA
   const auto plugins = actions.folio->file_plugins;
   if (!plugins) return;
   const auto revision = plugins->revision.Get();
-  const bool chinese = actions.resources->Configuration().locale.LanguageTag().starts_with("zh");
+  const auto locale = actions.resources->Configuration().locale;
+  const bool chinese = locale.LanguageTag().starts_with("zh");
   for (const auto& info : plugins->CommandsFor(origin, !path.empty())) {
     freeide::plugins::CommandRequest request{info.id, actions.workspace->id, origin, project, path};
     const auto enabled = [actions, plugins, valid, revision] {
@@ -919,11 +920,12 @@ void AppendPluginCommands(std::vector<PaletteAction>& commands, const WorkbenchA
       actions.ReportCommandResult(plugins->ExecuteCommand(request, revision));
     };
     const bool translated = chinese && !info.title_zh.empty();
-    commands.push_back({info.id, translated ? info.title_zh : info.title,
+    commands.push_back({info.id, plugins->Label(info.id, "command", locale, translated ? info.title_zh : info.title),
                         translated ? info.title : info.title_zh, enabled, execute,
                         [plugins, settings = actions.folio->settings, id = info.id] {
                           return plugins->ShortcutFor(id, *settings->Bindings());
-                        }, chinese && !info.menu_zh.empty() ? info.menu_zh : info.menu, info.icon});
+                        }, plugins->Label(info.id, "menu", locale, chinese && !info.menu_zh.empty() ? info.menu_zh : info.menu),
+                        info.icon});
   }
 }
 #endif
@@ -938,7 +940,8 @@ std::vector<PaletteAction> FileActions(const WorkbenchActions& actions, const Fo
   const auto project = ProjectForRoot(*actions.workspace, root);
   const auto path = PanelPath(location.path);
   if (project.id.empty() || path.empty()) return {};
-  const bool chinese = actions.resources->Configuration().locale.LanguageTag().starts_with("zh");
+  const auto locale = actions.resources->Configuration().locale;
+  const bool chinese = locale.LanguageTag().starts_with("zh");
   const auto revision = plugins->revision.Get();
   const auto available = [actions, plugins, revision, source_valid = std::move(source_valid),
                           weak_root = std::weak_ptr(root), project_id = project.id] {
@@ -960,7 +963,7 @@ std::vector<PaletteAction> FileActions(const WorkbenchActions& actions, const Fo
     if (!panel.file_command || (actions.modal_sidebar && panel.side != freeide::plugins::SidePanelSide::Bottom)) continue;
     const auto& label = *panel.file_command;
     PanelSelection selection{panel.id, project.id, path, revision};
-    commands.push_back({panel.id + ":file", label.Label(chinese), label.Label(!chinese), available,
+    commands.push_back({panel.id + ":file", plugins->Label(panel.id, "file", locale, label.Label(chinese)), label.Label(!chinese), available,
         [actions, available, selection = std::move(selection), side = panel.side, root_id = root->id] {
           if (!available()) return;
           actions.workspace->active_project = root_id;
@@ -1001,7 +1004,8 @@ std::vector<PaletteAction> PreviewActions(const WorkbenchActions& actions, const
           plugins->ready.Get() && plugins->revision.Get() == revision &&
           (work == FilePlugins::PackageWork::Idle || work == FilePlugins::PackageWork::Inspecting);
     };
-    commands.push_back({provider.id + ":preview", provider.title, provider.id, enabled,
+    commands.push_back({provider.id + ":preview",
+        plugins->Label(provider.id, "preview", actions.resources->Configuration().locale, provider.title), provider.id, enabled,
         [actions, enabled, id = tab->id, provider_id = provider.id] {
           if (!enabled()) return;
           const auto current = actions.workspace->Panel(PanelId(id));
@@ -2483,7 +2487,8 @@ void WorkbenchActions::ShowSettings(std::string page) const {
       std::vector<StringVariant> keywords;
       keywords.reserve(metadata.keywords.size());
       for (const auto& keyword : metadata.keywords) keywords.emplace_back(keyword);
-      extra.push_back({metadata.id, metadata.title, std::move(keywords),
+      extra.push_back({metadata.id, plugins->Label(metadata.id, "settings", resources->Configuration().locale, metadata.title),
+          std::move(keywords),
           [plugins, id = metadata.id](DialogContext) { return PluginSettingsContent(plugins, id); }});
     }
   }
@@ -3073,6 +3078,7 @@ View CompanionPreview(std::shared_ptr<FilePlugins> plugins, Tab tab, EditorProvi
     }};
     body = ProvideEnvironment(highlighting, ProvideEnvironment(std::move(location),
         ProvideEnvironment(std::move(preview), Scope([instance] { return instance->content; }).With(Grow()))));
+    body = ProvideEnvironment(plugins->Translations(provider.id, UseEnvironment<Locale>()), std::move(body));
   } else if (!error->empty()) {
     body = Text(l10n::preview_failed).With(Padding(12.0F), Foreground(theme.colors.error));
   } else {
@@ -3103,7 +3109,9 @@ View PreviewSlot(std::shared_ptr<FilePlugins> plugins, Tab tab) {
     }
     return {};
   }
-  return CompanionPreview(plugins, tab, *it, plugins->revision.Get());
+  auto provider = *it;
+  provider.title = plugins->Label(id, "preview", UseEnvironment<Locale>(), provider.title);
+  return CompanionPreview(plugins, tab, provider, plugins->revision.Get());
 }
 #endif
 
@@ -4266,7 +4274,8 @@ View PluginSidePanel(WorkbenchActions actions, std::shared_ptr<FilePlugins> plug
     }
   }, panel.id);
   const auto instance = mounted.Get();
-  const auto body = instance ? View(Scope([instance] { return instance->content; }))
+  const auto body = instance ? ProvideEnvironment(plugins->Translations(panel.id, UseEnvironment<Locale>()),
+      View(Scope([instance] { return instance->content; })))
       : View(Text(error->empty() ? StringVariant(l10n::working) : StringVariant(error.Get())));
   return Column{
       Row{Text(panel.title, TextRole::Label).With(Grow()),
@@ -4338,7 +4347,8 @@ View WorkbenchPanes(WorkbenchActions actions, bool desktop, ViewportClass viewpo
     std::vector<SidePanelInfo> left;
     std::vector<SidePanelInfo> right;
     std::vector<SidePanelInfo> bottom;
-    for (const auto& panel : plugins->SidePanels()) {
+    for (auto panel : plugins->SidePanels()) {
+      panel.title = plugins->Label(panel.id, "panel", UseEnvironment<Locale>(), panel.title);
       if (panel.side == SidePanelSide::Bottom) bottom.push_back(panel);
       else if (viewport != ViewportClass::Compact) {
         (panel.side == SidePanelSide::Left ? left : right).push_back(panel);
@@ -4818,6 +4828,9 @@ void InstallFolioWithWorkspace(ApplicationContext& context, std::shared_ptr<Work
     folio->restoring = 1 + folio->restore_windows.size();
   }
   folio->settings = std::make_shared<SettingsStore>(std::move(data_directory));
+#ifdef FREEIDE_HAS_PLUGINKIT
+  folio->settings->plugins = folio->file_plugins;
+#endif
   context.Provide(folio->settings);
   if (const auto& startup = application.StartupActivation()) folio->QueueActivation(*startup);
   context.OnActivation([folio](ApplicationActivation activation) { folio->QueueActivation(activation); });
@@ -4825,9 +4838,8 @@ void InstallFolioWithWorkspace(ApplicationContext& context, std::shared_ptr<Work
 
 [[huxerui::composable]]
 View NotificationTheme(View content) {
-  const auto& prefs = UseService<SettingsStore>()->Get();
-  const auto brightness = prefs.theme == system_theme ? UseSystemThemeBrightness() : ThemeBrightness::Light;
-  return Theme(FolioTheme(ResolveTheme(prefs.theme, brightness), prefs.ui_font_percent), View(content));
+  const auto settings = UseService<SettingsStore>();
+  return Theme(FolioTheme(settings->CurrentTheme(UseSystemThemeBrightness()), settings->Get().ui_font_percent), View(content));
 }
 
 void InstallWorkbench(WindowContext& context) {

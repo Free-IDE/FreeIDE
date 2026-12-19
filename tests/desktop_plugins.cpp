@@ -92,7 +92,19 @@ void PreparePackage(const File& directory, bool invalid_metadata = false) {
               {"id", "check-file"}, {"title", "Check selected resource"}, {"target", "file"},
               {"placements", {"tree.context", "tab.context", "palette"}}, {"shortcut", "Control+Shift+J"}}}},
           {{"point", "freeide.commands"}, {"metadata", {
-              {"id", "check-window"}, {"title", "Check active window"}, {"target", "window"}, {"placements", {"menu.file"}}}}}}},
+              {"id", "check-window"}, {"title", "Check active window"}, {"target", "window"}, {"placements", {"menu.file"}}}}},
+          {{"point", "freeide.themes"}, {"metadata", {
+              {"id", "ocean"}, {"title", "Ocean"}, {"brightness", "dark"},
+              {"colors", {{"canvas", "#101820"}, {"paper", "#152030"}, {"sidebar", "#172333"},
+                  {"chrome", "#182536"}, {"control", "#213346"}, {"code", "#203041"},
+                  {"ink", "#ffffff"}, {"muted", "#b0bac4"}, {"border", "#354656"},
+                  {"accent", "#81cfff"}, {"selection", "#275477"}, {"highlight", "#664422"}}}}}},
+          {{"point", "freeide.i18n"}, {"metadata", {{"locales", {
+              {"en", {{"heading", "Native fixture settings"}}},
+              {"zh", {{"theme.ocean", "海洋"}, {"heading", "插件设置"}}},
+              {"zh_Hant", {{"heading", "外掛設定"}}},
+              {"fr", {{"command.check-window", "Vérifier la fenêtre"}}}
+          }}}}}}},
   };
   Check(directory.Child("plugin.json").WriteString(manifest.dump(2)), "Write the matching native ABI manifest");
 }
@@ -116,8 +128,26 @@ void PanelScopeIsolation() {
 }
 
 void MetadataContracts(const hpk::PackageInfo& inspected) {
-  Check(inspected.extensions.size() == 6, "Inspect original extensions and optional command metadata");
+  Check(inspected.extensions.size() == 8, "Inspect original extensions and optional command metadata");
   folio::ValidateFilePlugin(inspected);
+  const auto reject_declaration = [&](std::size_t index, const nlohmann::json& patch) {
+    auto package = inspected;
+    if (patch.is_null()) {
+      package.extensions.push_back(package.extensions[index]);
+    } else {
+      auto metadata = nlohmann::json::parse(*package.extensions[index].metadata_json);
+      metadata.merge_patch(patch);
+      package.extensions[index].metadata_json = metadata.dump();
+    }
+    try { folio::ValidateFilePlugin(package); } catch (const std::exception&) { return; }
+    Check(false, "Invalid theme or i18n metadata accepted: " + patch.dump());
+  };
+  reject_declaration(6, nullptr);
+  reject_declaration(6, {{"colors", {{"accent", "#ff112z"}}}});
+  reject_declaration(6, {{"colors", {{"paper", nullptr}}}});
+  reject_declaration(7, nullptr);
+  reject_declaration(7, {{"locales", {{"zh-Hant", {{"heading", "Duplicate tag"}}}}}});
+  reject_declaration(7, {{"locales", {{"fr", {{"heading", 23}}}}}});
   for (const auto& patch : nlohmann::json::parse(R"([
       {"id":"invalid id"}, {"title":""}, {"titleZh":"x\ny"}, {"target":"unknown"},
       {"placements":[]}, {"placements":["other"]}, {"placements":["palette","palette"]},
@@ -263,6 +293,7 @@ struct Fixture {
   State<bool> right_active{false};
   State<bool> settings{false};
   State<bool> bottom{false};
+  std::shared_ptr<folio::SettingsStore> theme_preferences;
   TaskScope tasks;
   bool initialized = false;
   bool installed = false;
@@ -359,6 +390,16 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
         auto& state = *owner;
         state.tasks = UseApplicationTaskScope();
         state.plugins = std::make_shared<folio::FilePlugins>(profile, state.tasks);
+        const auto theme_dir = profile.Child("theme-test");
+        Check(theme_dir.CreateDirectories(), "Create theme preferences folder");
+        const std::string ocean = "freeide.test.native-editor:ocean";
+        folio::SettingsStore saved_theme(theme_dir);
+        saved_theme.Set({.theme = ocean});
+        state.theme_preferences = std::make_shared<folio::SettingsStore>(theme_dir);
+        Check(state.theme_preferences->Get().theme == ocean &&
+              state.theme_preferences->CurrentTheme(ThemeBrightness::Light).id == "grove",
+              "Restore plugin preference before the catalog is available");
+        state.theme_preferences->plugins = state.plugins;
         context.Provide(state.preferences);
         context.Provide(std::make_shared<folio::EditorPluginService>(folio::EditorPluginService{state.plugins}));
         state.tasks.Launch([state = &state, package, tool, install_source]() -> Task<void> {
@@ -443,6 +484,19 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
   Check(state.failure.empty(), "Install the approved native package: " + state.failure);
   Check(state.plugins->ready.Get() && state.plugins->revision.Get() > catalog_revision,
         "Installing refreshes the catalog while it remains ready");
+  const std::string ocean = "freeide.test.native-editor:ocean";
+  const auto locale = Locale::FromLanguageTag("zh-Hant-TW");
+  const auto strings = state.plugins->Translations(settings_id, locale);
+  Check(strings.Translate("heading") == "外掛設定" && strings.Translate("missing", "default") == "default" &&
+        strings.Translate("missing") == "missing" && state.plugins->Label(ocean, "theme", locale, "Ocean") == "海洋",
+        "Translations fall back per key across script, language, literal and key");
+  Check(state.plugins->Label("freeide.test.native-editor:check-window", "command",
+        Locale::FromLanguageTag("fr-CA"), "Fallback") == "Vérifier la fenêtre" &&
+        !state.plugins->Translations("different:preferences", locale).catalog, "Translations are package scoped");
+  auto& themes = *state.theme_preferences;
+  const auto& active_theme = themes.CurrentTheme(ThemeBrightness::Light);
+  Check(active_theme.id == ocean && active_theme.brightness == ThemeBrightness::Dark &&
+        active_theme.colors.primary == Color::Rgba32(0x81cfffff), "Apply native theme colors");
   const auto& panels = state.plugins->SidePanels();
   Check(panels.size() == 1 && panels.front().id == "freeide.test.native-editor:bottom" &&
         panels.front().side == freeide::plugins::SidePanelSide::Bottom,
@@ -494,7 +548,7 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
   request.project = {};
   Check(state.plugins->ExecuteCommand(request, generation).outcome == CommandOutcome::Completed &&
         Count(Events(profile), "command-create\n") == 1 && Count(Events(profile), "command-destroy\n") == 1,
-        "An explicit dispatch invokes one short-lived command provider");
+        "An explicit dispatch invokes one short-lived command provider: " + Events(profile));
   Check(!state.plugins->CreateProvider(preview_id, "other.pdf", generation) &&
         !state.plugins->CreateProvider(preview_id, "notes.txt", catalog_revision) &&
         !state.plugins->CreateProvider("unknown:preview", "notes.txt", generation) &&
@@ -639,6 +693,9 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
   ui.Find(UiSelector::Text("Disable fixture")).Tap();
   Wait(ui, [&] { return state.disabled; }, "Disable after live views and handles release");
   Check(state.failure.empty(), "Live native disable completes: " + state.failure);
+  Check(state.plugins->Themes().empty() && themes.CurrentTheme(ThemeBrightness::Dark).id == "evergreen" &&
+        !state.plugins->Translations(settings_id, locale).catalog && strings.Translate("heading") == "外掛設定",
+        "Disable releases theme and translations while existing snapshots stay valid");
   const auto stopped = Events(profile);
   Check(!ui.Find(UiSelector::Key("fixture-settings-field")).Exists(), "Changing package work unmounts native settings");
   Check(Count(stopped, "detach-inert\n") == attached && stopped.find("detach-live-session") == std::string::npos,
@@ -672,6 +729,19 @@ void NativeHost(const File& profile, const File& package, const File& tool, cons
   ui.PressKey(Key::I);
   ui.Pump();
   Check(Events(profile) == stopped, "No extension callbacks run after native deactivation");
+  bool removed = false;
+  state.plugins->package_work = folio::FilePlugins::PackageWork::Changing;
+  state.tasks.Launch([&]() -> Task<void> {
+    try {
+      co_await state.plugins->SetEnabled(plugin_id, true);
+      Check(themes.CurrentTheme(ThemeBrightness::Light).id == ocean, "Re-enable restores the preferred theme");
+      co_await state.plugins->Uninstall(plugin_id, state.plugins->Catalog().front().package.digest);
+    } catch (const std::exception& error) { state.failure = error.what(); }
+    removed = true;
+  });
+  Wait(ui, [&] { return removed; }, "Uninstall theme fixture");
+  Check(state.failure.empty() && state.plugins->Catalog().empty() && state.plugins->Themes().empty() &&
+        !state.plugins->Translations(settings_id, locale).catalog, "Remove theme and translations: " + state.failure);
   fixture = nullptr;
 }
 

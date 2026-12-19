@@ -28,6 +28,8 @@ SDK_FILES = (
     "freeide_settings_page.h",
     "freeide_file_handler.h",
     "freeide_icon_theme.h",
+    "freeide_theme.h",
+    "freeide_i18n.h",
     "freeide_project.h",
     "freeide_side_panel.h",
     "freeide_tool_window.h",

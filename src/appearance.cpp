@@ -17,15 +17,12 @@ namespace {
 
 constexpr Color Rgb(std::uint32_t rgb) { return Color::Rgba32((rgb << 8U) | 0xFFU); }
 
-struct Palette {
-  std::uint32_t canvas, paper, sidebar, chrome, control, code;
-  std::uint32_t ink, muted, border, accent, selection, highlight;
-};
+} // namespace
 
-constexpr ThemePreset Preset(std::string_view id, std::string_view name, ThemeBrightness brightness, Palette palette) {
+ThemePreset Preset(std::string id, std::string name, ThemeBrightness brightness, Palette palette) {
   const bool dark = brightness == ThemeBrightness::Dark;
   const auto on_accent = Rgb(dark ? palette.canvas : 0xFFFFFF);
-  return {id, name, brightness, {
+  return {std::move(id), std::move(name), brightness, {
       .primary = Rgb(palette.accent),
       .on_primary = on_accent,
       .primary_container = Rgb(palette.selection),
@@ -52,19 +49,20 @@ constexpr ThemePreset Preset(std::string_view id, std::string_view name, ThemeBr
   }};
 }
 
+namespace {
 constexpr auto light = ThemeBrightness::Light;
 constexpr auto dark = ThemeBrightness::Dark;
-constexpr auto grove = Preset("grove", "Grove", light, {
+const auto grove = Preset("grove", "Grove", light, {
     .canvas = 0xEAF0E7, .paper = 0xFAFCF7, .sidebar = 0xEEF2EB, .chrome = 0xF5F8F2,
     .control = 0xE4EBE0, .code = 0xEAF0E6, .ink = 0x222F27, .muted = 0x526359,
     .border = 0xD1DBD1, .accent = 0x34634D, .selection = 0xD8E9DE, .highlight = 0xF1E4BC,
 });
-constexpr auto evergreen = Preset("evergreen", "Evergreen", dark, {
+const auto evergreen = Preset("evergreen", "Evergreen", dark, {
     .canvas = 0x141E1A, .paper = 0x1F2B25, .sidebar = 0x18231E, .chrome = 0x1C2822,
     .control = 0x2C3C33, .code = 0x26372E, .ink = 0xE2EBE3, .muted = 0xAFBDB3,
     .border = 0x3A4A40, .accent = 0xA6D0B7, .selection = 0x304D3D, .highlight = 0x54462B,
 });
-constexpr std::array presets{
+const std::array presets{
     grove,
     Preset("porcelain", "Porcelain", light, {
         .canvas = 0xECF0F6, .paper = 0xFCFDFF, .sidebar = 0xEFF2F8, .chrome = 0xF5F7FC,

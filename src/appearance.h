@@ -1,6 +1,7 @@
 #pragma once
 
 #include <span>
+#include <string>
 #include <string_view>
 
 #include <huxerui/theme.h>
@@ -15,12 +16,18 @@ bool IsMobilePlatform();
 
 /// A named palette shared by the workbench, the document editor, and its settings preview.
 struct ThemePreset {
-  std::string_view id;
-  std::string_view name;
+  std::string id;
+  std::string name;
   huxerui::ThemeBrightness brightness;
   huxerui::ColorScheme colors;
 };
 
+struct Palette {
+  std::uint32_t canvas, paper, sidebar, chrome, control, code;
+  std::uint32_t ink, muted, border, accent, selection, highlight;
+};
+
+ThemePreset Preset(std::string id, std::string name, huxerui::ThemeBrightness brightness, Palette palette);
 std::span<const ThemePreset> ThemePresets();
 const ThemePreset& ResolveTheme(std::string_view id, huxerui::ThemeBrightness system_brightness);
 huxerui::ThemeDefinition FolioTheme(const ThemePreset& preset, int ui_font_percent = 100);

@@ -74,6 +74,10 @@ class SettingsStore {
 public:
   explicit SettingsStore(std::optional<huxerui::File> directory);
 
+#ifdef FREEIDE_HAS_PLUGINKIT
+  std::weak_ptr<class FilePlugins> plugins;
+#endif
+  const ThemePreset& CurrentTheme(huxerui::ThemeBrightness brightness) const;
   const FolioSettings& Get() const { return value_.Get(); }
   const std::shared_ptr<const ResolvedShortcuts>& Bindings() const { return bindings_.Get(); }
   bool SaveFailed() const { return save_failed_.Get(); }

@@ -22,6 +22,9 @@
 #endif
 
 #include <freeide_icon_theme.h>
+#include <freeide_i18n.h>
+#include <freeide_theme.h>
+#include "appearance.h"
 #include <freeide_side_panel.h>
 #include <huxerui/pluginkit.h>
 #include <huxerui/state.h>
@@ -114,6 +117,10 @@ public:
       std::optional<std::string> installed_digest);
   const std::vector<huxerui::pluginkit::PluginInfo>& Catalog() const;
   void Refresh();
+  std::span<const ThemePreset> Themes() const;
+  freeide::plugins::I18n Translations(std::string_view qualified_id, const huxerui::Locale& locale) const;
+  std::string Label(std::string_view qualified_id, std::string_view kind,
+                    const huxerui::Locale& locale, std::string_view fallback) const;
   std::string_view Icon(std::string_view name) const;
   std::optional<huxerui::ImageAsset> ThemedIcon(const freeide::plugins::IconRequest& request);
   const std::vector<SidePanelInfo>& SidePanels() const;
@@ -146,6 +153,8 @@ private:
   huxerui::Task<void> WaitForExtensions(std::string plugin_id);
   std::vector<huxerui::pluginkit::PluginInfo> catalog_;
   std::vector<FilePluginRule> rules_;
+  std::vector<ThemePreset> themes_;
+  std::map<std::string, std::shared_ptr<const freeide::plugins::I18n::Catalog>, std::less<>> translations_;
   std::vector<SidePanelInfo> side_panels_;
   std::map<std::string, huxerui::pluginkit::ExtensionInfo, std::less<>> side_panel_factories_;
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS

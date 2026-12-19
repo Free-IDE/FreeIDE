@@ -3,6 +3,7 @@
 #ifdef FREEIDE_HAS_PLUGINKIT
 #include <algorithm>
 #include <chrono>
+#include <charconv>
 #include <set>
 #include <stdexcept>
 
@@ -55,6 +56,52 @@ FilePluginRule ReadRule(const hpk::ExtensionInfo& extension) {
 bool IsMetadataText(std::string_view text, std::size_t max_size) {
   return text.size() <= max_size && text.find_first_not_of(' ') != std::string_view::npos &&
       std::ranges::none_of(text, [](unsigned char c) { return c < 0x20 || c == 0x7f; });
+}
+
+ThemePreset ReadTheme(const hpk::ExtensionInfo& extension) {
+  const auto metadata = nlohmann::json::parse(extension.metadata_json.value_or("{}"));
+  const auto id = metadata.at("id").get<std::string>();
+  const auto title = metadata.at("title").get<std::string>();
+  const auto mode = metadata.at("brightness").get<std::string>();
+  if (!freeide::plugins::detail::IsIdentity(id) || !IsMetadataText(title, 128) ||
+      (mode != "light" && mode != "dark")) {
+    throw std::invalid_argument("Invalid theme id, title or brightness.");
+  }
+  const auto& colors = metadata.at("colors");
+  const auto color = [&](const char* key) {
+    const auto& hex = colors.at(key).get_ref<const std::string&>();
+    std::uint32_t value = 0;
+    if (hex.size() != 7 || hex[0] != '#' ||
+        std::from_chars(hex.data() + 1, hex.data() + 7, value, 16).ptr != hex.data() + 7) {
+      throw std::invalid_argument(std::string("Expected #RRGGBB for theme color ") + key);
+    }
+    return value;
+  };
+  return Preset(extension.PluginId() + ':' + id, title,
+      mode == "dark" ? huxerui::ThemeBrightness::Dark : huxerui::ThemeBrightness::Light,
+      {color("canvas"), color("paper"), color("sidebar"), color("chrome"), color("control"), color("code"),
+       color("ink"), color("muted"), color("border"), color("accent"), color("selection"), color("highlight")});
+}
+
+freeide::plugins::I18n::Catalog ReadTranslations(const hpk::ExtensionInfo& extension) {
+  const auto metadata = nlohmann::json::parse(extension.metadata_json.value_or("{}"));
+  const auto& locales = metadata.at("locales");
+  if (!locales.is_object() || locales.empty()) throw std::invalid_argument("Missing translation locales.");
+  freeide::plugins::I18n::Catalog result;
+  for (const auto& [tag, entries] : locales.items()) {
+    const auto locale = huxerui::Locale::FromLanguageTag(tag);
+    const auto [language, inserted] = result.try_emplace(std::string(locale.LanguageTag()));
+    if (!inserted || !entries.is_object() || entries.empty()) {
+      throw std::invalid_argument("Empty or duplicate translation locale: " + tag);
+    }
+    for (const auto& [key, value] : entries.items()) {
+      const auto& text = value.get_ref<const std::string&>();
+      if (!freeide::plugins::detail::IsIdentity(key) || text.empty() || text.size() > 4096 ||
+          text.find('\0') != text.npos) throw std::invalid_argument("Invalid translation: " + key);
+      language->second.emplace(key, text);
+    }
+  }
+  return result;
 }
 
 SidePanelInfo ReadSidePanel(const hpk::ExtensionInfo& extension) {
@@ -229,6 +276,8 @@ void RegisterFilePluginContracts(hpk::PluginManager& manager) {
   });
   manager.RegisterExtensionPoint(FileHandlers);
   manager.RegisterExtensionPoint(IconThemes);
+  manager.RegisterExtensionPoint(freeide::plugins::ColorThemes);
+  manager.RegisterExtensionPoint(freeide::plugins::TranslationBundles);
   manager.RegisterExtensionPoint(freeide::plugins::SidePanels);
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
   manager.RegisterExtensionPoint(freeide::plugins::EditorExtensions);
@@ -243,7 +292,8 @@ void ValidateFilePlugin(const hpk::PackageInfo& package) {
       package.extensions.empty()) {
     throw std::invalid_argument("Choose a native OmniFile plugin package.");
   }
-  std::set<std::string> panel_ids;
+  std::set<std::string> panel_ids, theme_ids;
+  bool has_translations = false;
 #ifdef FREEIDE_HAS_DESKTOP_PLUGINS
   std::set<std::string> settings_ids;
   std::set<std::string> provider_ids;
@@ -252,6 +302,13 @@ void ValidateFilePlugin(const hpk::PackageInfo& package) {
   for (const auto& extension : package.extensions) {
     if (extension.Point() == FileHandlers.id) {
       (void)ReadRule(extension);
+    } else if (extension.Point() == freeide::plugins::ColorThemes.id) {
+      const auto theme = ReadTheme(extension);
+      if (!theme_ids.insert(theme.id).second) throw std::invalid_argument("Duplicate theme: " + theme.id);
+    } else if (extension.Point() == freeide::plugins::TranslationBundles.id) {
+      if (has_translations) throw std::invalid_argument("Only one translation bundle per plugin is allowed.");
+      (void)ReadTranslations(extension);
+      has_translations = true;
     } else if (extension.Point() == freeide::plugins::SidePanels.id) {
       const auto panel = ReadSidePanel(extension);
       if (!panel_ids.insert(panel.id).second) {
@@ -341,8 +398,45 @@ const std::vector<hpk::PluginInfo>& FilePlugins::Catalog() const {
   return catalog_;
 }
 
+std::span<const ThemePreset> FilePlugins::Themes() const {
+  (void)revision.Get();
+  return themes_;
+}
+
+freeide::plugins::I18n FilePlugins::Translations(std::string_view id, const huxerui::Locale& locale) const {
+  (void)revision.Get();
+  const auto it = translations_.find(id.substr(0, id.find(':')));
+  return {locale, it == translations_.end() ? nullptr : it->second};
+}
+
+std::string FilePlugins::Label(std::string_view id, std::string_view kind, const huxerui::Locale& locale,
+                               std::string_view fallback) const {
+  const auto split = id.find(':');
+  if (split == id.npos || fallback.empty()) return std::string(fallback);
+  const auto text = Translations(id, locale).Translate(std::string(kind) + "." + std::string(id.substr(split + 1)), fallback);
+  return IsMetadataText(text, kind == "menu" ? 64 : 128) ? text : std::string(fallback);
+}
+
 void FilePlugins::Refresh() {
   catalog_ = manager.ListPlugins();
+  themes_.clear();
+  translations_.clear();
+  for (const auto& extension : manager.ListExtensions(freeide::plugins::ColorThemes)) {
+    try {
+      themes_.push_back(ReadTheme(extension));
+    } catch (const std::exception& error) {
+      startup_error = extension.PluginId() + ": " + error.what();
+    }
+  }
+  std::ranges::sort(themes_, {}, &ThemePreset::id);
+  for (const auto& extension : manager.ListExtensions(freeide::plugins::TranslationBundles)) {
+    try {
+      translations_.emplace(extension.PluginId(),
+          std::make_shared<const freeide::plugins::I18n::Catalog>(ReadTranslations(extension)));
+    } catch (const std::exception& error) {
+      startup_error = extension.PluginId() + ": " + error.what();
+    }
+  }
   std::vector<FilePluginRule> rules;
   for (const auto& extension : manager.ListExtensions(FileHandlers)) {
     try {
