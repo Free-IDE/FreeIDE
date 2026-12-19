@@ -275,9 +275,15 @@ if(NOT HUXERUI_LIBRARY_GRAPH_ONLY)
             find_package(PkgConfig REQUIRED)
             pkg_check_modules(FREEIDE_WEBKIT REQUIRED webkitgtk-6.0>=2.40)
         endif ()
+        set(freeide_webview_patch)
+        if (CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+            set(freeide_webview_patch PATCH_COMMAND "${CMAKE_COMMAND}" -P
+                "${CMAKE_CURRENT_SOURCE_DIR}/cmake/WebViewMacOSBool.cmake")
+        endif ()
         FetchContent_Declare(freeide_webview
             GIT_REPOSITORY https://github.com/HuxerUI/Lib-WebView.git
             GIT_TAG c14791653131e206246352c3196ef6d920d48224
+            ${freeide_webview_patch}
             SOURCE_SUBDIR _freeide_source_only)
         FetchContent_MakeAvailable(freeide_webview)
         huxerui_use_library(${PROJECT_NAME} TARGET HuxerUI::WebView PATH "${freeide_webview_SOURCE_DIR}")
